@@ -3,4 +3,4 @@ main = "quote-proxy.js"
 compatibility_date = "2025-01-01"
 
 [vars]
-ALLOW_ORIGIN = "https://YOUR_GITHUB_USER.github.io"
+ALLOW_ORIGIN = "https://aiedward.github.io"

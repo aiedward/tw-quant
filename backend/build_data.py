@@ -14,19 +14,21 @@ import shutil
 import pandas as pd
 
 from .config import HIST_BARS_OUT, OUT_DIR
+from .scoring import evaluate
 from .features import compute_row, inst_streak
 
 log = logging.getLogger("build")
 
 
 def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFrame,
-          demo: bool = False, out_dir=OUT_DIR) -> dict:
+          demo: bool = False, out_dir=OUT_DIR, fund: pd.DataFrame | None = None) -> dict:
     """universe: code,name,market,close,change,volume;hist: {code: OHLCV};inst: date,code,net。"""
     inst_by_code: dict[str, list[float]] = {}
     if not inst.empty:
         for code, g in inst.sort_values("date", ascending=False).groupby("code"):
             inst_by_code[code] = g["net"].tolist()
 
+    fund_by = {} if fund is None or fund.empty else fund.set_index('code').to_dict('index')
     out_dir.mkdir(parents=True, exist_ok=True)
     hist_dir = out_dir / "hist"
     if hist_dir.exists():
@@ -45,7 +47,8 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
         prev = float(df["close"].iloc[-2]) if len(df) > 1 else last_close
         nets = inst_by_code.get(u.code, [])
         asof = max(asof, df.index[-1]) if asof is not None else df.index[-1]
-        rows.append(dict(
+        fd = {k: (None if pd.isna(v) else float(v)) for k, v in fund_by.get(u.code, {}).items()}
+        rec = dict(
             code=u.code, name=u.name, market=u.market,
             close=round(last_close, 2), change=round(last_close - prev, 2),
             chg_pct=round((last_close / prev - 1) * 100, 2) if prev else 0.0,
@@ -53,8 +56,10 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
             inst_streak=inst_streak(nets) if nets else None,
             inst_net_1d=int(nets[0]) if nets else None,
             inst_net_3d=int(sum(nets[:3])) if len(nets) >= 3 else None,
-            **row,
-        ))
+            **row, **fd,
+        )
+        rec.update(evaluate(rec))
+        rows.append(rec)
         bars = df.tail(HIST_BARS_OUT)
         (hist_dir / f"{u.code}.json").write_text(json.dumps(dict(
             code=u.code, name=u.name,
@@ -66,7 +71,8 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
         asof=asof.strftime("%Y-%m-%d") if asof is not None else None,
         generated=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         count=len(rows), demo=demo,
-        inst_available=bool(inst_by_code),
+        inst_available=bool(inst_by_code), fund_available=bool(fund_by),
+        weights={'tech': .25, 'chips': .25, 'fund': .20, 'news': .15, 'risk': .15},
     )
     (out_dir / "stocks.json").write_text(
         json.dumps(dict(meta=meta, stocks=rows), separators=(",", ":"), ensure_ascii=False),
@@ -84,7 +90,7 @@ def main():
 
     if a.demo:
         from .demo_data import make_demo
-        universe, hist, inst = make_demo()
+        universe, hist, inst, fund = make_demo()
     else:
         from . import sources
         universe = sources.fetch_universe()
@@ -92,9 +98,10 @@ def main():
             universe = universe.head(a.limit)
         hist = sources.fetch_history(universe)
         inst = sources.fetch_institutional()
+        fund = sources.fetch_fundamentals()
         if inst.empty:
             log.warning("法人資料為空:inst_* 欄位將為 null(請檢查 TWSE T86 / TPEx 端點)")
-    meta = build(universe, hist, inst, demo=a.demo)
+    meta = build(universe, hist, inst, demo=a.demo, fund=fund)
     print(json.dumps(meta, ensure_ascii=False))
 
 

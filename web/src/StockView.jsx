@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createChart, CrosshairMode } from 'lightweight-charts'
 import { loadHist, fmt, lots } from './api.js'
+import Radar from './Radar.jsx'
 
 const sma = (bars, n) => {
   const out = []
@@ -43,7 +44,8 @@ export default function StockView({ code, row }) {
     return () => chart.remove()
   }, [hist])
 
-  const stop = row?.atr ? row.close - 2 * row.atr : null
+  const pl = row?.plan
+  const W = { tech: '技術', chips: '籌碼', fund: '基本面', news: '消息', risk: '風險' }
   return (
     <section className="stock">
       <a href="#/" className="back">← 返回選股器</a>
@@ -52,16 +54,42 @@ export default function StockView({ code, row }) {
       {err && <p className="banner err">K 線載入失敗:{err}</p>}
       <div ref={box} className="chart" />
       {row && (
-        <div className="cards">
-          <div><span>RSI(14)</span><b>{fmt(row.rsi, 1)}</b></div>
-          <div><span>K / D</span><b>{fmt(row.k, 1)} / {fmt(row.d, 1)}</b></div>
-          <div><span>ATR(14)</span><b>{fmt(row.atr)}</b></div>
-          <div><span>ATR 2× 參考停損</span><b>{fmt(stop)}</b></div>
-          <div><span>法人連買天數</span><b>{row.inst_streak ?? '—'}</b></div>
-          <div><span>法人近 3 日合計(張)</span><b>{lots(row.inst_net_3d)}</b></div>
-        </div>
+        <>
+          <div className="grid2">
+            <div className="panel">
+              <h3>五維量化評分 <b className="big">{row.score ?? '—'}</b><span className="muted"> / 100</span></h3>
+              <Radar scores={row.scores} />
+              <p className="muted small">
+                權重:{Object.entries(row.weights_used || {}).map(([k, v]) => `${W[k]} ${(v * 100).toFixed(0)}%`).join('、')}
+                。{row.scores?.news == null && '消息面尚未接入,其權重已按比例分配給其他維度。'}
+              </p>
+            </div>
+            <div className="panel">
+              <h3>操盤計畫(ATR 機械式)</h3>
+              {pl ? (
+                <dl className="plan">
+                  <dt>建議買進區間</dt><dd>{fmt(pl.buy_low)} ~ {fmt(pl.buy_high)} {pl.in_zone ? <i className="tag">現價在區間內</i> : <i className="tag w">{row.close > pl.buy_high ? '等回檔' : '低於區間'}</i>}</dd>
+                  <dt>波段停利價</dt><dd className="up">{fmt(pl.target)} <span className="muted">(+{fmt((pl.target / pl.entry - 1) * 100, 1)}%)</span></dd>
+                  <dt>停損價</dt><dd className="dn">{fmt(pl.stop)} <span className="muted">({fmt((pl.stop / pl.entry - 1) * 100, 1)}%)</span></dd>
+                  <dt>風險報酬比</dt><dd><b>1 : {fmt(pl.rr, 1)}</b></dd>
+                </dl>
+              ) : <p className="muted">資料不足,無法計算。</p>}
+              <p className="muted small">進場價取區間中點;停損 = 進場 − 2×ATR(近 20 日低點有支撐時收斂,風險至少 1×ATR);停利 = 60 日高點,限制在進場 +2~+6×ATR。</p>
+            </div>
+          </div>
+          <div className="cards">
+            <div><span>RSI(14)</span><b>{fmt(row.rsi, 1)}</b></div>
+            <div><span>K / D</span><b>{fmt(row.k, 1)} / {fmt(row.d, 1)}</b></div>
+            <div><span>ATR(14)</span><b>{fmt(row.atr)}</b></div>
+            <div><span>近一年最大回撤</span><b>{fmt(row.mdd, 1)}%</b></div>
+            <div><span>法人連買天數</span><b>{row.inst_streak ?? '—'}</b></div>
+            <div><span>法人近 3 日合計(張)</span><b>{lots(row.inst_net_3d)}</b></div>
+            <div><span>本益比 / 淨值比</span><b>{fmt(row.pe, 1)} / {fmt(row.pb, 2)}</b></div>
+            <div><span>殖利率 / 營收年增</span><b>{fmt(row.dy, 2)}% / {fmt(row.rev_yoy, 1)}%</b></div>
+          </div>
+        </>
       )}
-      <p className="muted pad">五維評分、買進區間、停利停損與風險報酬比將在第二階段加入;目前停損僅為 ATR 機械式參考。</p>
+      <p className="muted pad small">評分與價位為量化模型輸出,僅供研究參考,不構成投資建議。</p>
     </section>
   )
 }

@@ -153,6 +153,28 @@ def fetch_institutional(asof: dt.date | None = None) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["date", "code", "net"])
 
 
+# ───────────────────────── 基本面(本益比/股價淨值比/殖利率/月營收年增) ─────────────────────────
+def fetch_fundamentals() -> pd.DataFrame:
+    """欄位:code, pe, pb, dy, rev_yoy。任何端點失敗只會讓該欄為 NaN,評分時自動排除。"""
+    rec: dict[str, dict] = {}
+
+    def put(code, **kw):
+        rec.setdefault(str(code).strip(), {}).update({k: v for k, v in kw.items() if v is not None})
+
+    for d in _get_json("https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL") or []:
+        put(d.get("Code"), pe=_num(d.get("PEratio")), pb=_num(d.get("PBratio")), dy=_num(d.get("DividendYield")))
+    for d in _get_json("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis") or []:
+        put(d.get("SecuritiesCompanyCode"), pe=_num(d.get("PriceEarningRatio")),
+            pb=_num(d.get("PriceBookRatio")), dy=_num(d.get("YieldRatio")))
+    for url in ("https://openapi.twse.com.tw/v1/opendata/t187ap05_L",
+                "https://openapi.twse.com.tw/v1/opendata/t187ap05_O"):
+        for d in _get_json(url) or []:
+            put(d.get("公司代號"), rev_yoy=_num(d.get("營業收入-去年同月增減(%)") or d.get("營業收入-去年同月增減百分比")))
+    df = pd.DataFrame.from_dict(rec, orient="index")
+    df.index.name = "code"
+    return df.reset_index()
+
+
 # ───────────────────────── 歷史 K 線 (yfinance) ─────────────────────────
 def fetch_history(universe: pd.DataFrame) -> dict[str, pd.DataFrame]:
     """批次下載日 K,回傳 {code: DataFrame(open,high,low,close,volume)}。"""

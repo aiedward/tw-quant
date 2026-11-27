@@ -32,3 +32,7 @@ tbody tr{cursor:pointer}tbody tr:hover td{background:color-mix(in srgb,var(--acc
 .list{list-style:none;padding:0;margin:8px 0}.list li{display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:6px}.list li button{margin-left:auto}
 footer{color:var(--muted);font-size:12px;padding:24px 0}
 @media (max-width:600px){.filters label{flex:1 1 40%}.filters input[type=number]{width:100%}}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}@media (max-width:760px){.grid2{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}.panel h3{margin:0 0 6px;font-size:15px}
+.big{font-size:24px;margin-left:8px}.small{font-size:12px}.radar{width:100%;max-width:300px;display:block;margin:0 auto}
+.plan{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;margin:8px 0}.plan dt{color:var(--muted)}.plan dd{margin:0;font-size:16px}.cards{margin-top:12px}

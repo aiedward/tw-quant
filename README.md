@@ -24,12 +24,12 @@ python -m backend.build_data              # 全市場
 **首次執行請檢查 log**:TWSE T86、TPEx 三大法人端點的欄位解析尚未用真實回應驗證,若改版只需調整 `backend/sources.py`。
 
 ## 部署
-1. 建立 GitHub repo,push 本專案;Settings → Pages → Source 選 *GitHub Actions*。
+1. push 到 https://github.com/aiedward/tw-quant;Settings → Pages → Source 選 *GitHub Actions*。
 2. `cd worker && npx wrangler deploy`,把 `ALLOW_ORIGIN` 改成你的 Pages 網域。
 3. Repo → Settings → Variables 新增 `QUOTE_PROXY_URL`(Worker 網址),再重跑 workflow。
 4. Colab:開 `notebooks/colab_runner.ipynb`,改 `REPO` 後依序執行。
 
 ## Roadmap
-Phase 2 五維評分/雷達圖與買賣區間 · Phase 3 風險燈號(台指期、費半、ATR、回撤) · Phase 4 回測 · Phase 5 新聞/法人目標價 · Telegram 推播
+Phase 2 ✅ 五維評分/雷達圖/買賣區間(消息面待 Phase 5) · Phase 3 風險燈號(台指期、費半、ATR、回撤) · Phase 4 回測 · Phase 5 新聞/法人目標價 · Telegram 推播
 
 > 量化模型輸出僅供研究參考,不構成投資建議。

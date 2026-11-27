@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react'
 import { fmt, lots } from './api.js'
 
-const DEFAULT = { maxPrice: 2000, instMin: 3, goldenD: false, goldenW: false, market: '全部', minVol: 0, q: '' }
+const DEFAULT = { maxPrice: 2000, instMin: 3, goldenD: false, goldenW: false, market: '全部', minVol: 0, minScore: 0, q: '' }
 const COLS = [
   ['code', '代號'], ['close', '收盤'], ['chg_pct', '漲跌%'], ['volume', '量(張)'],
-  ['inst_streak', '法人連買'], ['rsi', 'RSI'], ['k', 'K'],
+  ['score', '綜合分'], ['inst_streak', '法人連買'], ['rsi', 'RSI'], ['k', 'K'],
 ]
 
 export default function Screener({ data }) {
@@ -21,6 +21,7 @@ export default function Screener({ data }) {
       (f.market === '全部' || s.market === f.market) &&
       (!f.instMin || (s.inst_streak ?? 0) >= f.instMin) &&
       (!f.goldenD || s.golden_d) && (!f.goldenW || s.golden_w) &&
+      (!f.minScore || (s.score ?? 0) >= f.minScore) &&
       (!f.minVol || (s.avg_vol20 ?? 0) / 1000 >= f.minVol) &&
       (!q || s.code.includes(q) || s.name.toLowerCase().includes(q)))
     const [k, dir] = sort
@@ -34,6 +35,7 @@ export default function Screener({ data }) {
         <label>股價 ≤<input type="number" value={f.maxPrice} onChange={(e) => set('maxPrice', +e.target.value)} /></label>
         <label>法人連買 ≥ 天<input type="number" min="0" value={f.instMin} onChange={(e) => set('instMin', +e.target.value)} /></label>
         <label>20日均量 ≥ 張<input type="number" min="0" value={f.minVol} onChange={(e) => set('minVol', +e.target.value)} /></label>
+        <label>綜合分 ≥<input type="number" min="0" max="100" value={f.minScore} onChange={(e) => set('minScore', +e.target.value)} /></label>
         <label>市場<select value={f.market} onChange={(e) => set('market', e.target.value)}><option>全部</option><option>上市</option><option>上櫃</option></select></label>
         <label className="chk"><input type="checkbox" checked={f.goldenD} onChange={(e) => set('goldenD', e.target.checked)} />日線黃金交叉</label>
         <label className="chk"><input type="checkbox" checked={f.goldenW} onChange={(e) => set('goldenW', e.target.checked)} />週線黃金交叉</label>
@@ -57,6 +59,7 @@ export default function Screener({ data }) {
                 <td>{fmt(s.close)}</td>
                 <td className={s.chg_pct > 0 ? 'up' : s.chg_pct < 0 ? 'dn' : ''}>{s.chg_pct > 0 ? '+' : ''}{fmt(s.chg_pct)}%</td>
                 <td>{lots(s.volume)}</td>
+                <td><b className={s.score >= 65 ? 'up' : ''}>{s.score ?? '—'}</b></td>
                 <td>{s.inst_streak ?? '—'}</td>
                 <td>{fmt(s.rsi, 1)}</td>
                 <td>{fmt(s.k, 1)}</td>

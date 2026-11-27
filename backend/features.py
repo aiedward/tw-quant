@@ -18,6 +18,11 @@ def inst_streak(nets: list[float]) -> int:
     return n
 
 
+def max_drawdown(c: pd.Series) -> float:
+    """區間最大回撤(正數,例 0.23 = -23%)。"""
+    return float((1 - c / c.cummax()).max()) if len(c) else 0.0
+
+
 def compute_row(df: pd.DataFrame) -> dict:
     """df: DatetimeIndex 日 K。回傳單檔技術欄位。"""
     c, h, l = df["close"], df["high"], df["low"]
@@ -36,4 +41,8 @@ def compute_row(df: pd.DataFrame) -> dict:
         golden_w=bool(len(wk) > ws and crossed_within(wfast, wslow, GOLDEN_WITHIN)),
         above_ma20=bool(not pd.isna(ma[20].iloc[-1]) and c.iloc[-1] > ma[20].iloc[-1]),
         avg_vol20=None if pd.isna(vol20) else int(vol20),
+        high60=round(float(h.tail(60).max()), 2), low20=round(float(l.tail(20).min()), 2),
+        ret20=None if len(c) < 21 else round(float(c.iloc[-1] / c.iloc[-21] - 1) * 100, 2),
+        ma60_up=bool(len(c) > 65 and ma[60].iloc[-1] > ma[60].iloc[-6]),
+        mdd=round(max_drawdown(c.tail(250)) * 100, 1),
     )
