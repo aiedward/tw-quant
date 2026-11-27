@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createChart, CrosshairMode } from 'lightweight-charts'
-import { loadHist, fmt, lots } from './api.js'
+import { loadHist, loadBtStocks, fmt, lots, pct1 } from './api.js'
 import Radar from './Radar.jsx'
 
 const sma = (bars, n) => {
@@ -15,7 +15,10 @@ const sma = (bars, n) => {
 }
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
 
-export default function StockView({ code, row }) {
+export default function StockView({ code, row, bt }) {
+  const [btStocks, setBtStocks] = useState(null)
+  useEffect(() => { loadBtStocks().then(setBtStocks) }, [])
+  const mine = btStocks?.[code]
   const box = useRef(null)
   const [hist, setHist] = useState(null)
   const [err, setErr] = useState(null)
@@ -88,6 +91,20 @@ export default function StockView({ code, row }) {
             <div><span>殖利率 / 營收年增</span><b>{fmt(row.dy, 2)}% / {fmt(row.rev_yoy, 1)}%</b></div>
           </div>
         </>
+      )}
+      {bt && (
+        <div className="panel" style={{ marginTop: 12 }}>
+          <h3>本檔歷史回測(單檔、不含組合限制)</h3>
+          {mine ? (
+            <div className="tablewrap"><table>
+              <thead><tr><th>策略</th><th>交易數</th><th>勝率</th><th>平均報酬</th><th>累積報酬</th></tr></thead>
+              <tbody>{Object.entries(bt.strategies).map(([k, st]) => { const r = mine[k]; return (
+                <tr key={k}><td>{st.label}</td><td>{r?.[0] ?? '—'}</td><td>{pct1(r?.[1], 0)}</td><td className={r?.[2] >= 0 ? 'up' : 'dn'}>{pct1(r?.[2])}</td><td className={r?.[3] >= 0 ? 'up' : 'dn'}>{pct1(r?.[3])}</td></tr>) })}
+                <tr><td><b>買進持有(同期間)</b></td><td colSpan="3"></td><td>{pct1(Object.values(mine)[0]?.[4])}</td></tr></tbody>
+            </table></div>
+          ) : <p className="muted small">此檔未納入回測(歷史不足一年或流動性過低)。</p>}
+          <p className="muted small">{bt.meta.start} ~ {bt.meta.end};單檔結果樣本小、雜訊大,請以組合回測頁為主。</p>
+        </div>
       )}
       <p className="muted pad small">評分與價位為量化模型輸出,僅供研究參考,不構成投資建議。</p>
     </section>

@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = Path(os.getenv("OUT_DIR", ROOT / "web" / "public" / "data"))
 
-HIST_PERIOD = os.getenv("HIST_PERIOD", "2y")      # yfinance 歷史長度(週線需要較長)
+HIST_PERIOD = os.getenv("HIST_PERIOD", "5y")      # yfinance 歷史長度(K 線/週線/回測共用,前端只輸出最後 HIST_BARS_OUT 根)
 HIST_BARS_OUT = int(os.getenv("HIST_BARS_OUT", "260"))  # 前端 K 線輸出根數
 YF_BATCH = int(os.getenv("YF_BATCH", "100"))
 

@@ -84,6 +84,7 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--demo", action="store_true", help="使用合成資料(僅供 UI 測試)")
+    ap.add_argument("--no-backtest", action="store_true", help="略過策略回測")
     ap.add_argument("--limit", type=int, default=0, help="僅處理前 N 檔(除錯用)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -102,6 +103,27 @@ def main():
         if inst.empty:
             log.warning("法人資料為空:inst_* 欄位將為 null(請檢查 TWSE T86 / TPEx 端點)")
     meta = build(universe, hist, inst, demo=a.demo, fund=fund)
+    if not a.no_backtest:
+        try:  # 回測失敗不影響個股資料
+            from . import backtest
+            bench = None
+            try:
+                from . import market
+                if a.demo:
+                    from .demo_data import make_demo_market
+                    bench = make_demo_market()["twii"]
+                else:
+                    bench = market._closes("^TWII", "5y")
+            except Exception as e:  # noqa: BLE001
+                log.warning("benchmark skipped: %s", e)
+            bt, per_stock = backtest.run_all(universe, hist, bench)
+            bt["demo"] = a.demo
+            dump = lambda o: json.dumps(o, separators=(",", ":"), ensure_ascii=False)  # noqa: E731
+            (OUT_DIR / "backtest.json").write_text(dump(bt), encoding="utf-8")
+            (OUT_DIR / "backtest_stocks.json").write_text(dump(per_stock), encoding="utf-8")
+            log.info("backtest done: %s", {k: round(v["metrics"]["total"], 3) for k, v in bt["strategies"].items()})
+        except Exception as e:  # noqa: BLE001
+            log.warning("backtest skipped: %s", e)
     try:  # 大盤風險燈號:失敗不影響個股資料
         from . import market
         if a.demo:

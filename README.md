@@ -29,6 +29,11 @@ python -m backend.build_data              # 全市場
 3. Repo → Settings → Variables 新增 `QUOTE_PROXY_URL`(Worker 網址),再重跑 workflow。
 4. Colab:開 `notebooks/colab_runner.ipynb`,改 `REPO` 後依序執行。
 
+## 回測說明
+- 訊號當日收盤確認、次日開盤成交;停損以盤中最低價判斷(跳空以開盤價成交);含手續費、證交稅、滑價;漲停鎖死買不到會跳過。
+- 引擎用「零漂移隨機漫步 + 隨機訊號」做過虛無假設檢驗(30 組樣本,MA 交叉 − 隨機 = +2.1%,t=0.55),確認沒有偷看未來的系統性偏差。
+- **無法回測法人籌碼**(官方只提供近期資料、無歷史來源);股票池只含目前仍上市櫃者(倖存者偏差);參數固定、未最佳化。
+
 ## Roadmap
 Phase 2 ✅ 五維評分/雷達圖/買賣區間(消息面待 Phase 5) · Phase 3 ✅ 大盤風險燈號(加權、費半、VIX、台幣、台指期基差)+ 持股集中度/最大回撤/VaR/Beta · Phase 4 回測 · Phase 5 新聞/法人目標價 · Telegram 推播
 

@@ -31,3 +31,10 @@ export async function loadRisk() {
     return r.ok ? await r.json() : null
   } catch { return null }
 }
+
+const optional = async (name) => {
+  try { const r = await fetch(`${BASE}data/${name}`, { cache: 'no-cache' }); return r.ok ? await r.json() : null } catch { return null }
+}
+export const loadBacktest = () => optional('backtest.json')
+export const loadBtStocks = () => optional('backtest_stocks.json')
+export const pct1 = (x, d = 1) => (x == null ? '—' : `${(x * 100).toFixed(d)}%`)
