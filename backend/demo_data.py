@@ -1,0 +1,27 @@
+"""合成 DEMO 資料:僅用於離線測試 UI 與管線。代號 9001 起、名稱標示「DEMO」,不對應任何真實個股。"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+def make_demo(n: int = 60, bars: int = 520, seed: int = 7):
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=bars)
+    uni, hist, inst_rows = [], {}, []
+    for i in range(n):
+        code = str(9001 + i)
+        start = float(rng.choice([18, 35, 60, 120, 380, 900, 2400]))
+        drift = rng.normal(0.0003, 0.0004)
+        ret = rng.normal(drift, 0.018, bars)
+        close = start * np.exp(np.cumsum(ret))
+        open_ = np.r_[close[0], close[:-1]] * (1 + rng.normal(0, 0.004, bars))
+        high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.006, bars)))
+        low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.006, bars)))
+        vol = (rng.lognormal(8.5, 0.5, bars) * 1000).astype(int)
+        hist[code] = pd.DataFrame(dict(open=open_, high=high, low=low, close=close, volume=vol), index=idx)
+        uni.append(dict(code=code, name=f"DEMO-{code}", market="上市" if i % 3 else "上櫃",
+                        close=close[-1], change=0, volume=vol[-1]))
+        for k in range(10):  # 最近 10 日法人合計買賣超
+            inst_rows.append((idx[-1 - k], code, float(rng.normal(150_000, 600_000))))
+    return pd.DataFrame(uni), hist, pd.DataFrame(inst_rows, columns=["date", "code", "net"])

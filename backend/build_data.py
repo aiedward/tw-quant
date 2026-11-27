@@ -1,0 +1,102 @@
+"""產出前端所需 JSON。
+
+    python -m backend.build_data            # 真實資料(需可連外)
+    python -m backend.build_data --demo     # 合成 DEMO 資料(離線測試 UI,不代表真實行情)
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import logging
+import shutil
+
+import pandas as pd
+
+from .config import HIST_BARS_OUT, OUT_DIR
+from .features import compute_row, inst_streak
+
+log = logging.getLogger("build")
+
+
+def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFrame,
+          demo: bool = False, out_dir=OUT_DIR) -> dict:
+    """universe: code,name,market,close,change,volume;hist: {code: OHLCV};inst: date,code,net。"""
+    inst_by_code: dict[str, list[float]] = {}
+    if not inst.empty:
+        for code, g in inst.sort_values("date", ascending=False).groupby("code"):
+            inst_by_code[code] = g["net"].tolist()
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    hist_dir = out_dir / "hist"
+    if hist_dir.exists():
+        shutil.rmtree(hist_dir)
+    hist_dir.mkdir()
+
+    rows, asof = [], None
+    for u in universe.itertuples():
+        df = hist.get(u.code)
+        if df is None or df.empty:
+            continue
+        df = df.copy()
+        df.index = pd.DatetimeIndex(df.index).tz_localize(None)
+        row = compute_row(df)
+        last_close = float(df["close"].iloc[-1])
+        prev = float(df["close"].iloc[-2]) if len(df) > 1 else last_close
+        nets = inst_by_code.get(u.code, [])
+        asof = max(asof, df.index[-1]) if asof is not None else df.index[-1]
+        rows.append(dict(
+            code=u.code, name=u.name, market=u.market,
+            close=round(last_close, 2), change=round(last_close - prev, 2),
+            chg_pct=round((last_close / prev - 1) * 100, 2) if prev else 0.0,
+            volume=int(df["volume"].iloc[-1]),
+            inst_streak=inst_streak(nets) if nets else None,
+            inst_net_1d=int(nets[0]) if nets else None,
+            inst_net_3d=int(sum(nets[:3])) if len(nets) >= 3 else None,
+            **row,
+        ))
+        bars = df.tail(HIST_BARS_OUT)
+        (hist_dir / f"{u.code}.json").write_text(json.dumps(dict(
+            code=u.code, name=u.name,
+            bars=[[int(t.timestamp()), round(r.open, 2), round(r.high, 2), round(r.low, 2),
+                   round(r.close, 2), int(r.volume)] for t, r in bars.iterrows()],
+        ), separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+
+    meta = dict(
+        asof=asof.strftime("%Y-%m-%d") if asof is not None else None,
+        generated=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        count=len(rows), demo=demo,
+        inst_available=bool(inst_by_code),
+    )
+    (out_dir / "stocks.json").write_text(
+        json.dumps(dict(meta=meta, stocks=rows), separators=(",", ":"), ensure_ascii=False),
+        encoding="utf-8")
+    log.info("wrote %d stocks → %s", len(rows), out_dir)
+    return meta
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--demo", action="store_true", help="使用合成資料(僅供 UI 測試)")
+    ap.add_argument("--limit", type=int, default=0, help="僅處理前 N 檔(除錯用)")
+    a = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+
+    if a.demo:
+        from .demo_data import make_demo
+        universe, hist, inst = make_demo()
+    else:
+        from . import sources
+        universe = sources.fetch_universe()
+        if a.limit:
+            universe = universe.head(a.limit)
+        hist = sources.fetch_history(universe)
+        inst = sources.fetch_institutional()
+        if inst.empty:
+            log.warning("法人資料為空:inst_* 欄位將為 null(請檢查 TWSE T86 / TPEx 端點)")
+    meta = build(universe, hist, inst, demo=a.demo)
+    print(json.dumps(meta, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
