@@ -48,20 +48,57 @@ python -m backend.build_data              # 全市場
 1. **建立 Bot**:Telegram 搜尋 `@BotFather` → `/newbot` → 取得 token(長得像 `123456:ABC-...`)。**token 等同密碼,不要貼到聊天、issue 或 repo。**
 2. 對你的新 Bot 傳任意一句話(否則 Bot 不能主動傳訊給你)。
 3. **取得 chat id**:瀏覽器開 `https://api.telegram.org/bot<你的TOKEN>/getUpdates`,找 `"chat":{"id":123456789,...}` 的數字。
-4. **部署 Worker**(在 `worker/` 目錄):
-   ```bash
-   npx wrangler login
-   npx wrangler kv namespace create ALERTS      # 把輸出的 id 貼進 wrangler.toml 的 REPLACE_WITH_KV_NAMESPACE_ID
-   npx wrangler secret put TELEGRAM_TOKEN       # 貼上 token
-   npx wrangler secret put TELEGRAM_CHAT_ID     # 貼上 chat id
-   npx wrangler secret put SYNC_KEY             # 自訂 16 字元以上的隨機字串,例如 openssl rand -hex 16
-   npx wrangler deploy
+4. **部署 Worker**(在 `worker/` 目錄)。以下以 **Windows PowerShell** 為準;macOS/Linux 把變數寫法改成 `k=$(...)` 與 `printf '%s' "$k" | ...`。
+
+   **先確認本機是最新版**(落後會部署到舊程式):
+   ```powershell
+   git pull
+   git log --oneline -1          # 對照 GitHub 上最新的 commit
    ```
-5. repo → Settings → Secrets and variables → Actions → **Variables** 新增 `QUOTE_PROXY_URL` = Worker 網址(`https://tw-quote-proxy.<你的子網域>.workers.dev`),重跑 workflow。
+   ```powershell
+   cd worker
+   npx wrangler login
+   npx wrangler kv namespace create ALERTS      # 本 repo 的 wrangler.toml 已含作者的 KV id;若你自己建立新的 namespace,才需把輸出的 id 填進去
+   Select-String -Path wrangler.toml -Pattern "REPLACE_WITH"    # 不應有任何輸出
+   npx wrangler deploy                          # 先部署;機密在部署後設定,設定後立即生效
+   ```
+   存兩個 Telegram 機密(提示出現時貼上,畫面不顯示是正常的):
+   ```powershell
+   npx wrangler secret put TELEGRAM_TOKEN
+   npx wrangler secret put TELEGRAM_CHAT_ID
+   ```
+   **SYNC_KEY 請用變數 + 管線,不要靠剪貼簿**(從文件複製指令會蓋掉剪貼簿)。在**同一個視窗**依序執行:
+   ```powershell
+   $k = node -e "console.log(require('crypto').randomBytes(16).toString('hex'))"
+   $k.Length                                    # 應為 32
+   $k | npx wrangler secret put SYNC_KEY
+   Invoke-RestMethod -Uri "https://<你的Worker網址>/rules" -Headers @{Authorization="Bearer $k"}   # 成功會印出 rules;401 請等 30 秒再試
+   ```
+   要把同一把金鑰帶進 App:最後執行 `Set-Clipboard $k`,**之後不要再複製任何東西**,直接到 App 的「警示」頁貼上。
+
+   部署後**用行為確認新版上線**:瀏覽器開 `https://<你的Worker網址>/health`,看到 JSON 才算。`Current Version ID` 每次部署都會變,**不能**拿來判斷程式有沒有更新;也可看 `Total Upload` 大小是否符合預期。
+5. repo → Settings → Secrets and variables → Actions → **Variables** 新增 `QUOTE_PROXY_URL` = Worker 網址(`https://tw-quote-proxy.<你的子網域>.workers.dev`,**結尾不要加斜線或路徑**),然後到 Actions 選 **Run workflow**(開一個全新的 run;網址是建置時寫進網站的,不重跑不會生效)。
 6. 網站 →「警示」頁 → 貼上同樣的 **同步金鑰** → 按「測試推播」。之後新增警示/持股/自選股會自動同步。
+
+**`/health` 欄位判讀**(不需授權,只回報狀態、不含機密的值):
+
+| 欄位 | 正常 | 異常代表 |
+|---|---|---|
+| `sync_key.set` | `true` | `false`:`SYNC_KEY` 沒存進 Worker |
+| `sync_key.length` | 32 | 貼上時多/少字元 |
+| `sync_key.long_enough` | `true` | `false`:少於 16 字元,Worker 一律拒絕 |
+| `sync_key.had_whitespace` | `false` | `true`:機密帶空白或換行(Worker 已自動忽略) |
+| `telegram_token_set` / `telegram_chat_id_set` / `kv_bound` | `true` | 對應機密或 KV 未設定 |
+
+**常見錯誤**:`同步金鑰錯誤` → 兩邊金鑰不同,或瀏覽器自動填入了別的密碼(清空欄位再貼);`telegram 400 ... chat not found` → chat id 錯或沒先對 Bot 傳過訊息;`telegram 401` → token 錯。
 
 安全:`/rules`、`/test` 需 `Authorization: Bearer <SYNC_KEY>`,金鑰只放標頭、不放網址;Telegram token 只存在 Worker 機密,不會進入網頁或日誌。同一規則同一天只通知一次;休市日自動略過。
 測試:`node --test worker/*.test.mjs`(判斷邏輯 + 假的 KV/Telegram 整合測試)。
+
+## 維運注意事項
+- **重跑 workflow**:要全新資料與部署,用 **Run workflow**(開新的 run)。**Re-run failed jobs** 只重跑失敗的 job;**Re-run all jobs** 會重跑整個 run。Pages 成品名稱含 `run_attempt`,所以重跑不會再出現 "Multiple artifacts named github-pages"。
+- **更新 Worker**:先 `git pull` 並確認 `git log --oneline -1`,再 `npx wrangler deploy`,最後用 `/health` 驗證。
+- 事件與教訓:`docs/WORKLOG.md`;協作守則:`.claude/skills/tw-quant-ops/SKILL.md`。
 
 ## 功能與狀態
 | 階段 | 內容 | 狀態 |
