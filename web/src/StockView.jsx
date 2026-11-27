@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createChart, CrosshairMode } from 'lightweight-charts'
-import { loadHist, loadBtStocks, fmt, lots, pct1 } from './api.js'
+import { loadHist, loadBtStocks, loadNewsCached, fmt, lots, pct1 } from './api.js'
+import { NewsPanel } from './News.jsx'
 import Radar from './Radar.jsx'
 
 const sma = (bars, n) => {
@@ -18,6 +19,8 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 export default function StockView({ code, row, bt }) {
   const [btStocks, setBtStocks] = useState(null)
   useEffect(() => { loadBtStocks().then(setBtStocks) }, [])
+  const [news, setNews] = useState(null)
+  useEffect(() => { loadNewsCached().then(setNews) }, [])
   const mine = btStocks?.[code]
   const box = useRef(null)
   const [hist, setHist] = useState(null)
@@ -64,7 +67,7 @@ export default function StockView({ code, row, bt }) {
               <Radar scores={row.scores} />
               <p className="muted small">
                 權重:{Object.entries(row.weights_used || {}).map(([k, v]) => `${W[k]} ${(v * 100).toFixed(0)}%`).join('、')}
-                。{row.scores?.news == null && '消息面尚未接入,其權重已按比例分配給其他維度。'}
+                。{row.scores?.news == null && '這檔近期無新聞,消息面不計分,其權重已按比例分配給其他維度。'}
               </p>
             </div>
             <div className="panel">
@@ -92,6 +95,7 @@ export default function StockView({ code, row, bt }) {
           </div>
         </>
       )}
+      {row && <NewsPanel row={row} entry={news?.stocks?.[code]} meta={news?.meta} />}
       {bt && (
         <div className="panel" style={{ marginTop: 12 }}>
           <h3>本檔歷史回測(單檔、不含組合限制)</h3>

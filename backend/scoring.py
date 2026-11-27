@@ -60,6 +60,12 @@ def score_fund(r: dict) -> float | None:
     return sum(parts) / len(parts) if parts else None
 
 
+def score_news(r: dict) -> float | None:
+    """消息面:news_score 由 backend.news 以「時間衰減加權、向中性收縮」算出;無新聞為 None(不計分)。"""
+    v = r.get("news_score")
+    return None if v is None else _clip(v)
+
+
 def score_risk(r: dict) -> float | None:
     if not _ok(r.get("atr")):
         return None
@@ -104,7 +110,7 @@ def trade_plan(r: dict) -> dict | None:
 
 def evaluate(r: dict) -> dict:
     dims = {"tech": score_tech(r), "chips": score_chips(r), "fund": score_fund(r),
-            "news": None,  # 消息面:Phase 5(新聞 RSS 情緒)接入前不計分
+            "news": score_news(r),
             "risk": score_risk(r)}
     total, used = composite(dims)
     return dict(scores={k: None if v is None else round(v, 1) for k, v in dims.items()},

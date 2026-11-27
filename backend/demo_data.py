@@ -37,3 +37,26 @@ def make_demo_market(seed: int = 11, bars: int = 520):
     walk = lambda start, vol, drift=0.0003: pd.Series(start * np.exp(np.cumsum(rng.normal(drift, vol, bars))), index=idx)  # noqa: E731
     return dict(twii=walk(22000, 0.009), sox=walk(5000, 0.016), vix=pd.Series(np.clip(rng.normal(17, 3, bars), 11, 40), index=idx),
                 usdtwd=walk(31.5, 0.002, 0), fut_basis_pct=0.12)
+
+
+def make_demo_news(universe, seed: int = 3):
+    """合成 DEMO 新聞標題(用於測試管線與介面,內容不代表任何真實新聞)。"""
+    import datetime as dt
+    from .news import Article
+    rng = np.random.default_rng(seed)
+    now = dt.datetime.now(dt.timezone.utc)
+    good = ["營收創新高 外資看好", "接單滿載 法人調升目標價至 {tp} 元", "訂單回溫 獲利成長", "獲利亮眼 股價突破前高"]
+    bad = ["財測不佳 外資下修目標價至 {tp} 元", "庫存壓力 營收衰退", "砍單疑慮 股價重挫", "傳出虧損 法人賣超"]
+    neutral = ["召開法說會", "公告董事會決議", "參加產業展會"]
+    arts = []
+    for r in universe.itertuples():
+        if rng.random() > 0.7:
+            continue
+        for _ in range(int(rng.integers(1, 6))):
+            tone = rng.choice(["g", "b", "n"], p=[.45, .35, .2])
+            tpl = rng.choice({"g": good, "b": bad, "n": neutral}[tone])
+            title = f"{r.name} {tpl.format(tp=int(r.close * rng.uniform(0.9, 1.3)))}"
+            arts.append(Article(title, "DEMO新聞", now - dt.timedelta(hours=float(rng.uniform(1, 150))), ""))
+    arts.append(Article("台股加權指數收盤 外資賣超 大盤震盪", "DEMO新聞", now - dt.timedelta(hours=3), ""))
+    arts.append(Article("美股走強 台股 外資買超 偏多", "DEMO新聞", now - dt.timedelta(hours=9), ""))
+    return arts

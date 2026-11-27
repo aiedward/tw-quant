@@ -1,4 +1,6 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { loadNewsCached } from './api.js'
+import { MarketNews } from './News.jsx'
 
 export const LIGHT = { green: ['綠燈', '#16a34a'], yellow: ['黃燈', '#d97706'], red: ['紅燈', '#dc2626'], unknown: ['未知', '#6b7280'] }
 
@@ -10,6 +12,8 @@ function Spark({ data }) {
 }
 
 export default function Risk({ risk }) {
+  const [news, setNews] = useState(null)
+  useEffect(() => { loadNewsCached().then(setNews) }, [])
   if (!risk) return <p className="banner err">尚無大盤風險資料(risk.json)。請確認資料管線有產出。</p>
   const [name, color] = LIGHT[risk.light] || LIGHT.unknown
   return (
@@ -37,6 +41,7 @@ export default function Risk({ risk }) {
         ))}
         {risk.missing?.length > 0 && <p className="banner">未取得:{risk.missing.join('、')}。其權重已按比例分配給其他因子。</p>}
       </div>
+      <MarketNews m={news?.market} />
     </section>
   )
 }

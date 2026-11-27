@@ -38,3 +38,6 @@ const optional = async (name) => {
 export const loadBacktest = () => optional('backtest.json')
 export const loadBtStocks = () => optional('backtest_stocks.json')
 export const pct1 = (x, d = 1) => (x == null ? '—' : `${(x * 100).toFixed(d)}%`)
+
+let _news
+export const loadNewsCached = () => (_news ||= optional('news.json'))

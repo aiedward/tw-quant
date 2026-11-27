@@ -9,6 +9,7 @@ import argparse
 import datetime as dt
 import json
 import logging
+import os
 import shutil
 
 import pandas as pd
@@ -21,7 +22,7 @@ log = logging.getLogger("build")
 
 
 def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFrame,
-          demo: bool = False, out_dir=OUT_DIR, fund: pd.DataFrame | None = None) -> dict:
+          demo: bool = False, out_dir=OUT_DIR, fund: pd.DataFrame | None = None, news: dict | None = None) -> dict:
     """universe: code,name,market,close,change,volume;hist: {code: OHLCV};inst: date,code,net。"""
     inst_by_code: dict[str, list[float]] = {}
     if not inst.empty:
@@ -48,6 +49,13 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
         nets = inst_by_code.get(u.code, [])
         asof = max(asof, df.index[-1]) if asof is not None else df.index[-1]
         fd = {k: (None if pd.isna(v) else float(v)) for k, v in fund_by.get(u.code, {}).items()}
+        nw = (news or {}).get(u.code, {})
+        for k in ("score", "n", "mean"):          # 消息面欄位加 news_ 前綴,避免與其他欄位混淆
+            if k in nw:
+                fd["news_" + k] = nw[k]
+        for k in ("tp", "tp_n"):                  # 新聞標題抽出的目標價(中位數/則數)
+            if k in nw:
+                fd[k] = nw[k]
         rec = dict(
             code=u.code, name=u.name, market=u.market,
             close=round(last_close, 2), change=round(last_close - prev, 2),
@@ -71,7 +79,7 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
         asof=asof.strftime("%Y-%m-%d") if asof is not None else None,
         generated=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         count=len(rows), demo=demo,
-        inst_available=bool(inst_by_code), fund_available=bool(fund_by),
+        inst_available=bool(inst_by_code), fund_available=bool(fund_by), news_available=bool(news),
         weights={'tech': .25, 'chips': .25, 'fund': .20, 'news': .15, 'risk': .15},
     )
     (out_dir / "stocks.json").write_text(
@@ -84,6 +92,7 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--demo", action="store_true", help="使用合成資料(僅供 UI 測試)")
+    ap.add_argument("--no-news", action="store_true", help="略過新聞情緒")
     ap.add_argument("--no-backtest", action="store_true", help="略過策略回測")
     ap.add_argument("--limit", type=int, default=0, help="僅處理前 N 檔(除錯用)")
     a = ap.parse_args()
@@ -102,7 +111,27 @@ def main():
         fund = sources.fetch_fundamentals()
         if inst.empty:
             log.warning("法人資料為空:inst_* 欄位將為 null(請檢查 TWSE T86 / TPEx 端點)")
-    meta = build(universe, hist, inst, demo=a.demo, fund=fund)
+    news_doc = None
+    if not a.no_news:
+        try:  # 新聞失敗不影響個股資料:消息面維度會是「無資料」並被排除計分
+            from . import news as newsmod
+            if a.demo:
+                from .demo_data import make_demo_news
+                arts = make_demo_news(universe)
+            else:
+                arts = newsmod.fetch_articles(universe)
+            scorer = newsmod.lexicon_sentiment
+            if os.getenv("NEWS_LLM") == "1" and os.getenv("ANTHROPIC_API_KEY"):
+                scorer = newsmod.make_llm_scorer(arts)
+            news_doc = newsmod.aggregate(arts, universe, scorer=scorer)
+            news_doc["meta"]["method"] = "llm+lexicon" if scorer is not newsmod.lexicon_sentiment else "lexicon"
+            news_doc["meta"]["demo"] = a.demo
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            (OUT_DIR / "news.json").write_text(json.dumps(news_doc, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+            log.info("news: %d 則、比對到 %d 檔", news_doc["meta"]["articles"], news_doc["meta"]["matched_stocks"])
+        except Exception as e:  # noqa: BLE001
+            log.warning("news skipped: %s", e)
+    meta = build(universe, hist, inst, demo=a.demo, fund=fund, news=(news_doc or {}).get("stocks"))
     if not a.no_backtest:
         try:  # 回測失敗不影響個股資料
             from . import backtest

@@ -4,7 +4,7 @@ import { fmt, lots } from './api.js'
 const DEFAULT = { maxPrice: 2000, instMin: 3, goldenD: false, goldenW: false, market: '全部', minVol: 0, minScore: 0, q: '' }
 const COLS = [
   ['code', '代號'], ['close', '收盤'], ['chg_pct', '漲跌%'], ['volume', '量(張)'],
-  ['score', '綜合分'], ['inst_streak', '法人連買'], ['rsi', 'RSI'], ['k', 'K'],
+  ['score', '綜合分'], ['news_score', '消息'], ['inst_streak', '法人連買'], ['rsi', 'RSI'], ['k', 'K'],
 ]
 
 export default function Screener({ data }) {
@@ -60,6 +60,7 @@ export default function Screener({ data }) {
                 <td className={s.chg_pct > 0 ? 'up' : s.chg_pct < 0 ? 'dn' : ''}>{s.chg_pct > 0 ? '+' : ''}{fmt(s.chg_pct)}%</td>
                 <td>{lots(s.volume)}</td>
                 <td><b className={s.score >= 65 ? 'up' : ''}>{s.score ?? '—'}</b></td>
+                <td className={s.news_score >= 60 ? 'up' : s.news_score <= 40 ? 'dn' : ''}>{s.news_score ?? '—'}</td>
                 <td>{s.inst_streak ?? '—'}</td>
                 <td>{fmt(s.rsi, 1)}</td>
                 <td>{fmt(s.k, 1)}</td>
