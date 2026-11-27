@@ -74,7 +74,7 @@ export default function Backtest({ bt }) {
       <div className="grid2">
         <div className="panel">
           <h3>逐年報酬</h3>
-          <table><thead><tr><th>年度</th><th>策略</th>{b && <th>加權指數</th>}</tr></thead>
+          <table className="compact"><thead><tr><th>年度</th><th>策略</th>{b && <th>加權指數</th>}</tr></thead>
             <tbody>{years.map((y) => <tr key={y}><td>{y}</td><td className={(s.yearly[y] ?? 0) >= 0 ? 'up' : 'dn'}>{pct1(s.yearly[y])}</td>{b && <td>{pct1(b.yearly[y])}</td>}</tr>)}</tbody></table>
         </div>
         <div className="panel">
