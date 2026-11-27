@@ -47,7 +47,7 @@ async function worker(path, key, method, body) {
   if (!QUOTE_PROXY) throw new Error('尚未設定 VITE_QUOTE_PROXY')
   const r = await fetch(`${QUOTE_PROXY}${path}`, { method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error(r.status === 401 ? '同步金鑰錯誤或 Worker 尚未設定 SYNC_KEY' : j.error || `HTTP ${r.status}`)
+  if (!r.ok) throw new Error(r.status === 401 ? `同步金鑰錯誤,或 Worker 的 SYNC_KEY 未設定/少於 16 字元(可開 ${QUOTE_PROXY}/health 檢查)` : j.error || `HTTP ${r.status}`)
   return j
 }
 export const syncRules = (key, rules) => worker('/rules', key, 'PUT', rules)

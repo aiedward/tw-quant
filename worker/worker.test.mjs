@@ -103,3 +103,27 @@ test('scheduled() 依 cron 字串分派', async () => {
   await worker.scheduled({ cron: CRON_INTRADAY }, env, ctx); await worker.scheduled({ cron: CRON_POSTCLOSE }, env, ctx)
   assert.equal(seen.length, 2); await Promise.all(seen)
 })
+
+test('金鑰前後有空白/換行(機密或標頭任一邊)仍可通過;前綴與錯誤金鑰仍被拒', async () => {
+  for (const secret of [KEY + '\n', KEY + '\r\n', ' ' + KEY + ' ']) {
+    const env = mkEnv({ SYNC_KEY: secret })
+    assert.equal((await worker.fetch(req('GET', '/rules', null, KEY), env)).status, 200, JSON.stringify(secret))
+  }
+  const r = new Request('https://w.test/rules', { headers: { Authorization: 'Bearer ' + KEY + '   ' } })
+  assert.equal((await worker.fetch(r, mkEnv())).status, 200)
+  assert.equal((await worker.fetch(req('GET', '/rules', null, KEY.slice(0, 20)), mkEnv({ SYNC_KEY: KEY + '\n' }))).status, 401)
+  assert.equal((await worker.fetch(req('GET', '/rules', null, 'z'.repeat(24)), mkEnv({ SYNC_KEY: KEY + '\n' }))).status, 401)
+})
+
+test('/health 不需授權、回報機密狀態,且絕不洩漏機密的值', async () => {
+  const env = mkEnv({ SYNC_KEY: KEY + '\n' })
+  const res = await worker.fetch(req('GET', '/health', null, null), env)
+  const text = await res.text(); const j = JSON.parse(text)
+  assert.equal(res.status, 200)
+  assert.deepEqual(j.sync_key, { set: true, length: 24, long_enough: true, had_whitespace: true })
+  assert.deepEqual([j.telegram_token_set, j.telegram_chat_id_set, j.kv_bound], [true, true, true])
+  for (const secret of [KEY, TOKEN, '42']) assert.ok(!text.includes(secret.length > 2 ? secret : '"chat_id":'), '不可含機密值')
+  const bare = JSON.parse(await (await worker.fetch(req('GET', '/health', null, null), mkEnv({ SYNC_KEY: undefined, TELEGRAM_TOKEN: undefined }))).text())
+  assert.equal(bare.sync_key.set, false); assert.equal(bare.telegram_token_set, false)
+  assert.equal(JSON.parse(await (await worker.fetch(req('GET', '/health', null, null), mkEnv({ SYNC_KEY: 'short' }))).text()).sync_key.long_enough, false)
+})

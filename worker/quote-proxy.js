@@ -3,6 +3,7 @@
 //   GET  /rules      (Bearer SYNC_KEY)       讀取已同步的規則
 //   PUT  /rules      (Bearer SYNC_KEY)       App 同步警示/持股/自選股/推播設定
 //   POST /test       (Bearer SYNC_KEY)       送出測試 Telegram 訊息
+//   GET  /health                             診斷:機密是否已設定(不含機密的值)
 //   排程  盤中每 5 分鐘:價格警示、持股停損停利、漲跌停、爆量
 //   排程  收盤後:大盤燈號變色、選股訊號摘要
 // 機密(wrangler secret put):TELEGRAM_TOKEN、TELEGRAM_CHAT_ID、SYNC_KEY。KV 綁定:ALERTS。
@@ -26,10 +27,11 @@ function safeEqual(a, b) {   // 常數時間比較
   for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i)
   return d === 0
 }
+const syncKey = (env) => String(env.SYNC_KEY ?? '').trim()   // 容忍機密前後的空白/換行(貼上時常見)
 export function authorized(req, env) {
-  const key = env.SYNC_KEY
-  if (!key || key.length < 16) return false          // 未設定或太短一律拒絕
-  const m = /^Bearer (.+)$/.exec(req.headers.get('Authorization') || '')
+  const key = syncKey(env)
+  if (key.length < 16) return false                  // 未設定或太短一律拒絕
+  const m = /^Bearer\s+(.+?)\s*$/.exec(req.headers.get('Authorization') || '')
   return !!m && safeEqual(m[1], key)
 }
 
@@ -113,6 +115,13 @@ async function handleFetch(req, env) {
     const body = JSON.stringify({ quotes })
     if (cache) await cache.put(key, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=5' } }))
     return new Response(body, { headers: { ...corsHeaders(env), 'Content-Type': 'application/json' } })
+  }
+
+  // 診斷用(不需授權):只回報「有沒有設定、長度、是否帶空白」,絕不回傳機密的值
+  if (url.pathname === '/health' && req.method === 'GET') {
+    const raw = env.SYNC_KEY, k = syncKey(env)
+    return json({ ok: true, sync_key: { set: !!raw, length: k.length, long_enough: k.length >= 16, had_whitespace: !!raw && String(raw) !== k },
+      telegram_token_set: !!env.TELEGRAM_TOKEN, telegram_chat_id_set: !!env.TELEGRAM_CHAT_ID, kv_bound: !!env.ALERTS, site_url: env.SITE_URL || null }, env)
   }
 
   if (['/rules', '/test'].includes(url.pathname)) {

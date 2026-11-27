@@ -13,6 +13,6 @@ SITE_URL = "https://aiedward.github.io/tw-quant"
 # 先執行:npx wrangler kv namespace create ALERTS ,再把輸出的 id 貼到這裡
 [[kv_namespaces]]
 binding = "ALERTS"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
+id = "150322a5e5134cdc953a6be1c54e2b1d"
 
 # 機密不寫在這個檔案,請用:npx wrangler secret put TELEGRAM_TOKEN / TELEGRAM_CHAT_ID / SYNC_KEY
