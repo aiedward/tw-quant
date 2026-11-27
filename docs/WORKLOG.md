@@ -109,6 +109,13 @@
 - **修正**:改用 `node -e "console.log(require('crypto').randomBytes(16).toString('hex'))"`;README 已更新。
 - **預防**:Skill 一-1。
 
+### INC-13 Colab notebook:資料夾已存在但不是 repo 時會失敗(稽核時主動發現)
+- **現象**:cell 2 只用 `os.path.exists(WORK)` 判斷要 clone 或 pull。若你先在 Drive 手動建好空的 `MyDrive/tw-quant`,會走 `git pull` 分支,得到 `fatal: not a git repository`,接著 `requirements.txt` 也找不到。(已在本機實際重現。)
+- **確認項**:clone 位置 `WORK = '/content/drive/MyDrive/tw-quant'` 本來就正確,全檔案只有這一處設定。
+- **修正**:改為判斷是否有 `.git`:已是 repo → `pull --ff-only`;不存在或是空資料夾 → clone;**非空且不是 repo → 報錯,不動你的檔案**。快速檢查 cell 加上 `--no-backtest --no-news`。四種資料夾狀態都用真實 `git clone` 測過。
+- **未驗證**:沒有在真正的 Colab 執行(沙箱無法掛載 Drive)。尚未量測 Drive 掛載路徑上寫入約 2,000 個小檔(`web/public/data/hist/`)的速度;若很慢,可設定環境變數 `OUT_DIR` 指向本機 `/content/out`,最後再壓縮存回 Drive。
+- **預防**:Skill 三(Colab/Drive)。
+
 ---
 
 ## 三、驗證狀態
@@ -124,6 +131,7 @@
 | 規則同步、手動測試推播 | 真實環境 | ✅ 使用者在 Telegram 收到 |
 | 收盤後自動推播(選股摘要) | 真實環境 | ⏳ 尚未回報 |
 | 盤中自動推播(警示/停損停利/漲跌停/爆量) | 真實環境 | ⏳ 需交易日盤中;TWSE 即時報價欄位未用真實回應驗證 |
+| Colab notebook 的 clone 邏輯(四種資料夾狀態) | 本機真實 git clone | ✅ 邏輯;❌ 未在真正 Colab 執行 |
 | 官方端點解析(T86、TPEx、基本面、期交所基差、新聞 RSS) | — | 無自動化測試,依賴使用者回報 |
 
 ---

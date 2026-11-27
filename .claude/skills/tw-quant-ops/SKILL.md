@@ -52,6 +52,7 @@ description: 台股量化儀表專案(tw-quant)的維運與協作守則。當要
 - **每次 Actions 都用新資料整站覆蓋**。官方端點解析沒有自動化測試,端點改版時 build 可能「成功但資料不完整」。(待辦:資料品質閘門)
 - **回測**:DEMO/隨機資料帶有正漂移,不可把零成本下的正報酬當成偷看的證據,先跟隨機訊號比。
 - **消息面**:沒有新聞的個股是「無資料」,不得當成 50 分;權重要重新正規化(與其他維度一致)。
+- **Colab/Drive**(`notebooks/colab_runner.ipynb`):程式碼固定放 `/content/drive/MyDrive/tw-quant`。判斷「要 clone 還是 pull」必須看 `.git`,不能只看資料夾是否存在(使用者常會先建空資料夾);非空且非 repo 時要報錯、不可覆蓋。Drive 掛載路徑寫入大量小檔可能很慢,資料輸出可用 `OUT_DIR` 指到本機。(INC-13)
 - **設定檔中的非機密 ID**(KV namespace id)已提交進 repo;機密(`TELEGRAM_TOKEN`、`TELEGRAM_CHAT_ID`、`SYNC_KEY`)只用 `wrangler secret put`,不得出現在 repo、對話或日誌。
 
 ## 四、結束前檢查清單
