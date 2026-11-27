@@ -30,6 +30,6 @@ python -m backend.build_data              # 全市場
 4. Colab:開 `notebooks/colab_runner.ipynb`,改 `REPO` 後依序執行。
 
 ## Roadmap
-Phase 2 ✅ 五維評分/雷達圖/買賣區間(消息面待 Phase 5) · Phase 3 風險燈號(台指期、費半、ATR、回撤) · Phase 4 回測 · Phase 5 新聞/法人目標價 · Telegram 推播
+Phase 2 ✅ 五維評分/雷達圖/買賣區間(消息面待 Phase 5) · Phase 3 ✅ 大盤風險燈號(加權、費半、VIX、台幣、台指期基差)+ 持股集中度/最大回撤/VaR/Beta · Phase 4 回測 · Phase 5 新聞/法人目標價 · Telegram 推播
 
 > 量化模型輸出僅供研究參考,不構成投資建議。

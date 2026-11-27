@@ -24,3 +24,10 @@ export async function loadQuotes(items) {
 
 export const fmt = (n, d = 2) => (n == null ? '—' : Number(n).toLocaleString('zh-TW', { minimumFractionDigits: d, maximumFractionDigits: d }))
 export const lots = (shares) => (shares == null ? '—' : Math.round(shares / 1000).toLocaleString('zh-TW'))
+
+export async function loadRisk() {
+  try {
+    const r = await fetch(`${BASE}data/risk.json`, { cache: 'no-cache' })
+    return r.ok ? await r.json() : null
+  } catch { return null }
+}

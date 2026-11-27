@@ -28,3 +28,12 @@ def make_demo(n: int = 60, bars: int = 520, seed: int = 7):
                              pb=rng.uniform(0.6, 6, n).round(2), dy=rng.uniform(0, 8, n).round(2),
                              rev_yoy=rng.normal(8, 25, n).round(1)))
     return pd.DataFrame(uni), hist, pd.DataFrame(inst_rows, columns=["date", "code", "net"]), fund
+
+
+def make_demo_market(seed: int = 11):
+    """合成大盤序列(DEMO)。"""
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=260)
+    walk = lambda start, vol, drift=0.0003: pd.Series(start * np.exp(np.cumsum(rng.normal(drift, vol, 260))), index=idx)  # noqa: E731
+    return dict(twii=walk(22000, 0.009), sox=walk(5000, 0.016), vix=pd.Series(np.clip(rng.normal(17, 3, 260), 11, 40), index=idx),
+                usdtwd=walk(31.5, 0.002, 0), fut_basis_pct=0.12)

@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { loadStocks } from './api.js'
+import { loadStocks, loadRisk } from './api.js'
 import Screener from './Screener.jsx'
 import StockView from './StockView.jsx'
 import Alerts from './Alerts.jsx'
+import Risk, { LIGHT } from './Risk.jsx'
+import Portfolio from './Portfolio.jsx'
 
 function useHash() {
   const [h, setH] = useState(location.hash || '#/')
@@ -18,11 +20,12 @@ export default function App() {
   const hash = useHash()
   const [data, setData] = useState(null)
   const [err, setErr] = useState(null)
-  useEffect(() => { loadStocks().then(setData).catch((e) => setErr(e.message)) }, [])
+  const [risk, setRisk] = useState(null)
+  useEffect(() => { loadStocks().then(setData).catch((e) => setErr(e.message)); loadRisk().then(setRisk) }, [])
   const byCode = useMemo(() => Object.fromEntries((data?.stocks || []).map((s) => [s.code, s])), [data])
 
   const m = hash.match(/^#\/s\/(\w+)/)
-  const route = m ? 'stock' : hash.startsWith('#/alerts') ? 'alerts' : 'screener'
+  const route = m ? 'stock' : hash.startsWith('#/alerts') ? 'alerts' : hash.startsWith('#/risk') ? 'risk' : hash.startsWith('#/portfolio') ? 'portfolio' : 'screener'
 
   return (
     <div className="app">
@@ -30,8 +33,11 @@ export default function App() {
         <a className="brand" href="#/">台股量化操盤</a>
         <nav>
           <a href="#/" className={route === 'screener' ? 'on' : ''}>選股器</a>
+          <a href="#/risk" className={route === 'risk' ? 'on' : ''}>風險</a>
+          <a href="#/portfolio" className={route === 'portfolio' ? 'on' : ''}>持股</a>
           <a href="#/alerts" className={route === 'alerts' ? 'on' : ''}>警示</a>
         </nav>
+        {risk && <a href="#/risk" className="chip" title="大盤系統性風險燈號"><i style={{ background: LIGHT[risk.light]?.[1] }} />{LIGHT[risk.light]?.[0]}</a>}
         {data && <span className="asof">資料日 {data.meta.asof || '—'}</span>}
       </header>
       {data?.meta.demo && <div className="banner">DEMO 合成資料:僅供測試介面,不是真實行情。</div>}
@@ -40,6 +46,8 @@ export default function App() {
         {!data && !err && <p className="muted pad">載入中…</p>}
         {data && route === 'screener' && <Screener data={data} />}
         {data && route === 'stock' && <StockView code={m[1]} row={byCode[m[1]]} />}
+        {route === 'risk' && <Risk risk={risk} />}
+        {data && route === 'portfolio' && <Portfolio byCode={byCode} risk={risk} />}
         {data && route === 'alerts' && <Alerts byCode={byCode} />}
       </main>
       <footer>量化模型輸出僅供研究參考,不構成投資建議;投資有風險,請自行判斷並承擔損益。</footer>

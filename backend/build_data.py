@@ -102,6 +102,19 @@ def main():
         if inst.empty:
             log.warning("法人資料為空:inst_* 欄位將為 null(請檢查 TWSE T86 / TPEx 端點)")
     meta = build(universe, hist, inst, demo=a.demo, fund=fund)
+    try:  # 大盤風險燈號:失敗不影響個股資料
+        from . import market
+        if a.demo:
+            from .demo_data import make_demo_market
+            m = make_demo_market()
+            risk = market.finalize(market.compute_market_risk(m["twii"], m["sox"], m["vix"], m["usdtwd"], m["fut_basis_pct"]), m["twii"])
+        else:
+            risk = market.build_market_risk()
+        risk["demo"] = a.demo
+        (OUT_DIR / "risk.json").write_text(json.dumps(risk, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        log.info("market risk light=%s score=%s missing=%s", risk["light"], risk["score"], risk.get("missing"))
+    except Exception as e:  # noqa: BLE001
+        log.warning("market risk skipped: %s", e)
     print(json.dumps(meta, ensure_ascii=False))
 
 
