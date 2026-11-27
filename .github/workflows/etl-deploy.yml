@@ -20,6 +20,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # 成品名稱含 run_attempt:整個 run 被重新執行時不會與上一次的成品同名(否則 deploy 會報 "Multiple artifacts named github-pages")。
+    # 名稱由 build 輸出傳給 deploy,這樣「只重跑 deploy」時也能找到 build 當時上傳的那一份。
+    outputs:
+      artifact: github-pages-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -39,7 +43,9 @@ jobs:
           VITE_QUOTE_PROXY: ${{ vars.QUOTE_PROXY_URL }}
         run: npm ci && npm test && npm run build
       - uses: actions/upload-pages-artifact@v5
-        with: { path: web/dist }
+        with:
+          path: web/dist
+          name: github-pages-${{ github.run_attempt }}
 
   deploy:
     needs: build
@@ -50,3 +56,5 @@ jobs:
     steps:
       - id: d
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}
