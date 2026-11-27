@@ -2,5 +2,17 @@ name = "tw-quote-proxy"
 main = "quote-proxy.js"
 compatibility_date = "2025-01-01"
 
+# 台灣時間 = UTC+8。盤中 09:00~13:30、收盤後 17:00 起檢查資料是否更新
+[triggers]
+crons = ["*/5 1-5 * * 1-5", "*/20 9-14 * * 1-5"]
+
 [vars]
 ALLOW_ORIGIN = "https://aiedward.github.io"
+SITE_URL = "https://aiedward.github.io/tw-quant"
+
+# 先執行:npx wrangler kv namespace create ALERTS ,再把輸出的 id 貼到這裡
+[[kv_namespaces]]
+binding = "ALERTS"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# 機密不寫在這個檔案,請用:npx wrangler secret put TELEGRAM_TOKEN / TELEGRAM_CHAT_ID / SYNC_KEY

@@ -85,6 +85,12 @@ def build(universe: pd.DataFrame, hist: dict[str, pd.DataFrame], inst: pd.DataFr
     (out_dir / "stocks.json").write_text(
         json.dumps(dict(meta=meta, stocks=rows), separators=(",", ":"), ensure_ascii=False),
         encoding="utf-8")
+    # 供 Cloudflare Worker 收盤後選股摘要使用的精簡檔(只含必要欄位,降低 Worker 解析成本)
+    slim = [dict(code=r["code"], name=r["name"], market=r["market"], close=r["close"], score=r.get("score"),
+                 inst_streak=r.get("inst_streak"), golden_d=r["golden_d"], golden_w=r["golden_w"],
+                 plan=None if not r.get("plan") else dict(buy_low=r["plan"]["buy_low"], buy_high=r["plan"]["buy_high"]))
+            for r in rows]
+    (out_dir / "screen.json").write_text(json.dumps(dict(meta=meta, stocks=slim), separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     log.info("wrote %d stocks → %s", len(rows), out_dir)
     return meta
 

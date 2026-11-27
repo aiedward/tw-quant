@@ -41,3 +41,14 @@ export const pct1 = (x, d = 1) => (x == null ? '—' : `${(x * 100).toFixed(d)}%
 
 let _news
 export const loadNewsCached = () => (_news ||= optional('news.json'))
+
+// Worker 規則同步(需 SYNC_KEY)。金鑰只放在 Authorization 標頭,不放網址
+async function worker(path, key, method, body) {
+  if (!QUOTE_PROXY) throw new Error('尚未設定 VITE_QUOTE_PROXY')
+  const r = await fetch(`${QUOTE_PROXY}${path}`, { method, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(r.status === 401 ? '同步金鑰錯誤或 Worker 尚未設定 SYNC_KEY' : j.error || `HTTP ${r.status}`)
+  return j
+}
+export const syncRules = (key, rules) => worker('/rules', key, 'PUT', rules)
+export const testPush = (key) => worker('/test', key, 'POST')

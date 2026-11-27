@@ -42,7 +42,28 @@ python -m backend.build_data              # 全市場
 - 選配 LLM 評分:`pip install anthropic`,設定 `NEWS_LLM=1` 與 `ANTHROPIC_API_KEY` 後以 Claude 對標題打分;失敗自動退回詞典。
 - 限制:只看標題、不懂反諷;詞典是啟發式,不是訓練出的模型。
 
+## Telegram 推播設定(Phase 6)
+推播由 Cloudflare Worker 排程執行(App 關閉也會通知):盤中每 5 分鐘檢查價格警示、持股停損/停利、漲跌停、爆量;收盤後推播大盤燈號變色與選股摘要。規則由 App 同步到 Worker。
+
+1. **建立 Bot**:Telegram 搜尋 `@BotFather` → `/newbot` → 取得 token(長得像 `123456:ABC-...`)。**token 等同密碼,不要貼到聊天、issue 或 repo。**
+2. 對你的新 Bot 傳任意一句話(否則 Bot 不能主動傳訊給你)。
+3. **取得 chat id**:瀏覽器開 `https://api.telegram.org/bot<你的TOKEN>/getUpdates`,找 `"chat":{"id":123456789,...}` 的數字。
+4. **部署 Worker**(在 `worker/` 目錄):
+   ```bash
+   npx wrangler login
+   npx wrangler kv namespace create ALERTS      # 把輸出的 id 貼進 wrangler.toml 的 REPLACE_WITH_KV_NAMESPACE_ID
+   npx wrangler secret put TELEGRAM_TOKEN       # 貼上 token
+   npx wrangler secret put TELEGRAM_CHAT_ID     # 貼上 chat id
+   npx wrangler secret put SYNC_KEY             # 自訂 16 字元以上的隨機字串,例如 openssl rand -hex 16
+   npx wrangler deploy
+   ```
+5. repo → Settings → Secrets and variables → Actions → **Variables** 新增 `QUOTE_PROXY_URL` = Worker 網址(`https://tw-quote-proxy.<你的子網域>.workers.dev`),重跑 workflow。
+6. 網站 →「警示」頁 → 貼上同樣的 **同步金鑰** → 按「測試推播」。之後新增警示/持股/自選股會自動同步。
+
+安全:`/rules`、`/test` 需 `Authorization: Bearer <SYNC_KEY>`,金鑰只放標頭、不放網址;Telegram token 只存在 Worker 機密,不會進入網頁或日誌。同一規則同一天只通知一次;休市日自動略過。
+測試:`node --test worker/*.test.mjs`(判斷邏輯 + 假的 KV/Telegram 整合測試)。
+
 ## Roadmap
-Phase 2 ✅ 五維評分/雷達圖/買賣區間(消息面待 Phase 5) · Phase 3 ✅ 大盤風險燈號(加權、費半、VIX、台幣、台指期基差)+ 持股集中度/最大回撤/VaR/Beta · Phase 4 回測 · Phase 5 ✅ 新聞情緒/新聞目標價 · Telegram 推播
+Phase 2 ✅ 五維評分/雷達圖/買賣區間(消息面待 Phase 5) · Phase 3 ✅ 大盤風險燈號(加權、費半、VIX、台幣、台指期基差)+ 持股集中度/最大回撤/VaR/Beta · Phase 4 回測 · Phase 5 ✅ 新聞情緒/新聞目標價 · Telegram 推播 ✅(Phase 6)
 
 > 量化模型輸出僅供研究參考,不構成投資建議。

@@ -47,3 +47,4 @@ footer{color:var(--muted);font-size:12px;padding:24px 0}
 tr.sel td{background:color-mix(in srgb,var(--accent) 12%,var(--panel))}.bt td:first-child{white-space:normal;min-width:170px}
 .newslist{list-style:none;padding:0;margin:8px 0}.newslist li{padding:7px 0;border-bottom:1px solid var(--line)}.newslist a{color:var(--fg)}.newslist a:hover{color:var(--accent);text-decoration:underline}
 .tag.neg{background:color-mix(in srgb,var(--dn) 18%,transparent);color:var(--dn)}.tag.neu{background:var(--line);color:var(--muted)}.newslist .tag{margin:0 8px 0 0}
+.pushopts{display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0}.pushopts .chk{display:flex;align-items:center;gap:6px}
