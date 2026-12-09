@@ -62,4 +62,12 @@ description: 台股量化儀表專案(tw-quant)的維運與協作守則。當要
 - [ ] 每一步有預期輸出與失敗判讀嗎?有說哪些不要貼嗎?
 - [ ] 部署類指令之前,有先確認本機版本(`git log --oneline -1`)與設定檔無佔位字串嗎?
 - [ ] 新增/修改的測試,拿掉功能後真的會失敗嗎?
+- [ ] 專案檔案是否位於工作階段的**主要工作目錄**之下?(環境訊息的 "Primary working directory" 若改變,先確認)
 - [ ] 有更新 `docs/WORKLOG.md` 的事件紀錄與驗證狀態嗎?
+
+## 五、環境與路徑
+
+- **在主要工作目錄工作。** 雲端工作階段的專案位置是 `/home/user/tw-quant`(環境訊息的 "Primary working directory")。Claude App 只能開啟主要工作目錄、暫存目錄內的檔案;放在別處,使用者看不到。每次環境更新訊息顯示主要目錄改變時,第一件事是確認專案是否在其下。(INC-14)
+- 授權 GitHub 後系統會 clone 一份空的目錄當主要目錄。在空的 clone 裡取得內容:`git fetch --depth=1 origin '+refs/heads/main:refs/remotes/origin/main'` → `git checkout -B main origin/main`;空 clone 沒有設定 fetch refspec,所以只寫 `git fetch origin main` 不會建立 `origin/main`,要補 `git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'` 後才能 `--set-upstream-to`。
+- 雲端副本與使用者本機是**兩個不同的東西**:使用者電腦在 `C:\Users\Edward\tw-quant`,沒有電腦連線時我無法驗證其內容或是否最新;要請他用 `git fetch` / `git status -sb` / `git log --oneline -1` 回報。
+- 清理或刪除舊副本前先問,不要自行刪除。

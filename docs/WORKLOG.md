@@ -116,6 +116,14 @@
 - **未驗證**:沒有在真正的 Colab 執行(沙箱無法掛載 Drive)。尚未量測 Drive 掛載路徑上寫入約 2,000 個小檔(`web/public/data/hist/`)的速度;若很慢,可設定環境變數 `OUT_DIR` 指向本機 `/content/out`,最後再壓縮存回 Drive。
 - **預防**:Skill 三(Colab/Drive)。
 
+### INC-14 專案放在工作階段「主要工作目錄」之外(我的錯,2026-12-09 處理)
+- **現象**:使用者在 Claude App 看不到專案檔案(`README.md`、`docs/WORKLOG.md` 等)。
+- **根因**:我從頭到尾在 `/home/user/tw-quant-dashboard` 工作;使用者授權 GitHub 後,系統把 `/home/user/tw-quant`(當時是空的 clone)設為工作階段的**主要工作目錄**。App 只能開啟主要工作目錄內的檔案,所以專案檔案不在它看得到的範圍。我在環境更新訊息裡看到主要目錄改變,卻沒有確認專案是否仍在其下。
+- **發現**:使用者要求「檢查本專案放在本機的路徑」時才查出。
+- **修正**:在主要工作目錄 fetch 並檢出 `main`(`e3feece`),與舊副本逐檔比對 55 個已追蹤檔案內容完全一致;補設追蹤分支;在新位置跑 Python 37、Worker 22、前端 8 項測試全過。之後一律在 `/home/user/tw-quant` 工作。舊副本 `/home/user/tw-quant-dashboard` 內容相同、**未刪除**,不要再用它,以免兩份分歧。
+- **範圍說明**:這只處理雲端工作階段內的路徑。使用者 Windows 電腦上的 `C:\Users\Edward\tw-quant` 我無法驗證(沒有電腦連線到這個工作階段)。
+- **預防**:Skill 五。
+
 ---
 
 ## 三、驗證狀態

@@ -6,3 +6,4 @@
 - 沙箱連不到 TWSE/TPEx/Yahoo/Telegram/Cloudflare:凡只能在真實環境確認的,一律標「未驗證」。
 - 機密(`TELEGRAM_TOKEN`、`TELEGRAM_CHAT_ID`、`SYNC_KEY`)只用 `wrangler secret put`,不得出現在 repo、對話或日誌。
 - 測試:`python -m pytest -q tests`、`node --test worker/*.test.mjs`、`cd web && npm test`。
+- 雲端工作階段請在「主要工作目錄」(`/home/user/tw-quant`)工作,Claude App 只能開啟該目錄內的檔案。使用者本機路徑為 `C:\Users\Edward\tw-quant`(Windows/PowerShell)。
