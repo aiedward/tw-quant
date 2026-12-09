@@ -11,7 +11,9 @@ UNI = pd.DataFrame([
     dict(code="2330", name="台積電", close=1000.0, volume=1e7), dict(code="2002", name="中鋼", close=25.0, volume=1e7),
     dict(code="2013", name="中鋼構", close=30.0, volume=1e6), dict(code="2317", name="鴻海", close=200.0, volume=1e7),
     dict(code="0050", name="元大台灣50", close=180.0, volume=1e6), dict(code="2026", name="東鋼", close=40.0, volume=1e6),
-    dict(code="1101", name="台泥", close=33.0, volume=1e6), dict(code="2412", name="中華", close=120.0, volume=1e6)])
+    dict(code="1101", name="台泥", close=33.0, volume=1e6), dict(code="2412", name="中華", close=120.0, volume=1e6),
+    dict(code="00878", name="國泰永續高股息", close=22.0, volume=9e7), dict(code="006208", name="富邦台50", close=110.0, volume=1e7),
+    dict(code="00679B", name="元大美債20年", close=30.0, volume=1e7)])
 
 
 def art(title, hours=2, src="t"):
@@ -42,11 +44,30 @@ def test_match_longest_first_and_no_double_count():
     assert match_stocks("中鋼與台積電 外資買超", idx) == {"2002", "2330"}
 
 
-def test_two_char_name_needs_context_and_etf_ambiguous_skipped():
+def test_two_char_name_needs_context_and_ambiguous_skipped():
     idx = build_index(UNI)
     assert match_stocks("鴻海 外資買超", idx) == {"2317"}
     assert match_stocks("鴻海是個好名字", idx) == set()                       # 2 字名稱沒有財經語境不比對
-    assert match_stocks("台灣50 外資買超 中華 電信", idx) == set()            # ETF 與泛稱(中華)不比對
+    assert match_stocks("中華 電信 外資買超", idx) == set()                     # 泛稱(中華)不比對
+
+
+def test_etf_matched_by_name_and_code_like_stocks():
+    idx = build_index(UNI)
+    assert {"0050", "00878", "006208", "00679B"} <= set(idx["names"].values())              # ETF 名稱進入索引(不再排除 00 開頭)
+    assert match_stocks("元大台灣50 外資買超 規模創高", idx) == {"0050"}
+    assert match_stocks("國泰永續高股息 本週配息公布", idx) == {"00878"}
+    assert match_stocks("富邦台50 受惠大盤走強", idx) == {"006208"}
+    assert match_stocks("元大美債20年 殖利率下滑 買超", idx) == {"00679B"}
+    assert match_stocks("(00878)除息在即", idx) == {"00878"}                                # 5 碼代號
+    assert match_stocks("006208.TW 成交量放大", idx) == {"006208"}                          # 6 碼代號
+    assert match_stocks("[00679B]殖利率下滑", idx) == {"00679B"}                            # 英文字尾
+    assert match_stocks("台積電與富邦台50 同步走強", idx) == {"2330", "006208"}              # 與一般股票混合
+
+
+def test_etf_in_aggregate_gets_its_own_news_score():
+    d = aggregate([art("元大台灣50 外資買超 創新高 看好", 1)], UNI, NOW)
+    assert d["stocks"]["0050"]["n"] == 1 and d["stocks"]["0050"]["score"] > 55
+    assert d["market"] is None                                                            # 已歸屬 ETF,不再算市場新聞
 
 
 def test_code_matching_ignores_years():
@@ -54,6 +75,7 @@ def test_code_matching_ignores_years():
     assert match_stocks("2026 年展望", idx) == set()                          # 年份不是股票代號
     assert match_stocks("東鋼(2026)公布財報", idx) == {"2026"}
     assert match_stocks("台泥 1101.TW 外資", idx) == {"1101"}
+    assert match_stocks("0050 與 2026 年", idx) == set()                                   # 沒有括號/後綴的裸數字一律不比對
 
 
 # ── 目標價 ──

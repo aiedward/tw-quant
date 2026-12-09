@@ -132,13 +132,14 @@ def fetch_articles(universe: pd.DataFrame, per_stock_top: int = PER_STOCK_TOP) -
 def build_index(universe: pd.DataFrame) -> dict:
     names: dict[str, str | None] = {}
     for r in universe.itertuples():
-        if r.code.startswith("00") or len(r.name) < 2 or r.name in AMBIGUOUS:
+        if len(r.name) < 2 or r.name in AMBIGUOUS:
             continue
         names[r.name] = None if r.name in names else r.code      # 重名者不比對
     return dict(names={k: v for k, v in names.items() if v}, codes=set(universe["code"]))
 
 
-_CODE_RX = re.compile(r"[（(【\[]\s*(\d{4})\s*[）)】\]]|(?<!\d)(\d{4})(?:\.TWO?|-TW)")
+_CODE = r"(00\d{2,4}[A-Z]?|\d{4})"   # ETF(00xxx、006208、00679B)與一般 4 碼股票
+_CODE_RX = re.compile(r"[（(【\[]\s*" + _CODE + r"\s*[）)】\]]|(?<!\d)" + _CODE + r"(?:\.TWO?|-TW)")
 
 
 def match_stocks(title: str, idx: dict) -> set[str]:
