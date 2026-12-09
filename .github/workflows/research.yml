@@ -1,0 +1,45 @@
+name: Momentum research (real data)
+
+# 手動觸發:用真實資料跑「個股動能輪動」的 walk-forward 研究,報告以成品與 Step Summary 呈現。
+# 不會部署網站、不會修改 repo。
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "歷史長度(例:15y、10y、max)"
+        default: "15y"
+      limit:
+        description: "僅取前 N 檔股票(除錯用,0=全部)"
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Framework self-check (synthetic data)
+        run: python -m pytest -q tests/test_momentum_lab.py
+      - name: Run research
+        env:
+          PERIOD: ${{ inputs.period }}     # 經由環境變數傳入,避免把輸入直接插進 shell 指令
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          [[ "$PERIOD" =~ ^([0-9]{1,2}y|max)$ ]] || { echo "period 格式不正確: $PERIOD"; exit 1; }
+          [[ "$LIMIT" =~ ^[0-9]{1,5}$ ]] || { echo "limit 格式不正確: $LIMIT"; exit 1; }
+          python -m backend.momentum_lab --real --period "$PERIOD" --limit "$LIMIT" --out research_out
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f research_out/momentum_lab.md ]; then cat research_out/momentum_lab.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: momentum-lab-${{ github.run_attempt }}
+          path: research_out
