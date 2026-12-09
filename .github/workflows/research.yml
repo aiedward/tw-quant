@@ -11,6 +11,9 @@ on:
       limit:
         description: "僅取前 N 檔股票(除錯用,0=全部)"
         default: "0"
+      families:
+        description: "策略族(逗號分隔):mom,rev,lowvol,high52,combo,timing;all=全部"
+        default: "all"
 
 permissions:
   contents: read
@@ -30,10 +33,12 @@ jobs:
         env:
           PERIOD: ${{ inputs.period }}     # 經由環境變數傳入,避免把輸入直接插進 shell 指令
           LIMIT: ${{ inputs.limit }}
+          FAMILIES: ${{ inputs.families }}
         run: |
           [[ "$PERIOD" =~ ^([0-9]{1,2}y|max)$ ]] || { echo "period 格式不正確: $PERIOD"; exit 1; }
           [[ "$LIMIT" =~ ^[0-9]{1,5}$ ]] || { echo "limit 格式不正確: $LIMIT"; exit 1; }
-          python -m backend.momentum_lab --real --period "$PERIOD" --limit "$LIMIT" --out research_out
+          [[ "$FAMILIES" =~ ^(all|[a-z0-9]+(,[a-z0-9]+)*)$ ]] || { echo "families 格式不正確: $FAMILIES"; exit 1; }
+          python -m backend.momentum_lab --real --period "$PERIOD" --limit "$LIMIT" --families "$FAMILIES" --out research_out
       - name: Publish summary
         if: always()
         run: |

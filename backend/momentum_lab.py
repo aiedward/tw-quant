@@ -37,9 +37,13 @@ class Params:
     rebalance: int = 21     # 再平衡間隔(交易日)
     regime: bool = True     # 市場寬度濾網:等權重指數低於 200 日均線 → 全數轉現金
     vol_adj: bool = False   # 動能除以波動(風險調整動能)
+    family: str = "mom"     # mom 動能 / rev 短期反轉 / lowvol 低波動 / high52 52 週高點 / combo 動能+低波動 / timing 全市場擇時
 
     def label(self) -> str:
-        return f"L{self.lookback}-S{self.skip}-N{self.top_n}-R{self.rebalance}-{'regime' if self.regime else 'noreg'}{'-vol' if self.vol_adj else ''}"
+        if self.family == "timing":
+            return f"timing-R{self.rebalance}"
+        pre = "" if self.family == "mom" else f"{self.family}-"
+        return f"{pre}L{self.lookback}-S{self.skip}-N{self.top_n}-R{self.rebalance}-{'regime' if self.regime else 'noreg'}{'-vol' if self.vol_adj else ''}"
 
 
 # 事先固定的參數組(依文獻慣例選定,不用本專案資料調參)
@@ -47,6 +51,30 @@ PREREGISTERED = Params(lookback=120, skip=10, top_n=20, rebalance=21, regime=Tru
 
 DEFAULT_GRID = [Params(l, s, n, r, g, v) for l, s, n, r, g, v in itertools.product(
     (40, 60, 120, 180, 250), (0, 10, 20), (5, 10, 20, 30), (10, 21, 42), (False, True), (False, True)) if s < l]
+
+
+def _grid(family, lookbacks, skips, tops, rebs, regimes=(False, True)):
+    return [Params(l, sk, n, r, g, False, family) for l, sk, n, r, g in itertools.product(lookbacks, skips, tops, rebs, regimes)]
+
+
+FAMILY_GRIDS = {
+    "mom": DEFAULT_GRID,
+    "rev": _grid("rev", (5, 10, 21), (0,), (10, 20, 30), (5, 10, 21)),
+    "lowvol": _grid("lowvol", (60, 120, 250), (0,), (20, 30, 50), (21, 42, 63)),
+    "high52": _grid("high52", (252,), (0, 10), (10, 20, 30), (21, 42)),
+    "combo": _grid("combo", (60, 120, 250), (0, 10), (10, 20, 30), (21, 42)),
+    "timing": [Params(120, 0, 1, r, True, False, "timing") for r in (5, 10, 21)],
+}
+FAMILY_NAMES = {"mom": "個股動能", "rev": "短期反轉", "lowvol": "低波動", "high52": "52 週高點", "combo": "動能+低波動", "timing": "全市場擇時"}
+# 事先固定的參數(依文獻慣例,不用本專案資料調參);必須在各自的網格內
+PREREGISTERED_BY_FAMILY = {
+    "mom": PREREGISTERED,
+    "rev": Params(21, 0, 20, 21, True, False, "rev"),
+    "lowvol": Params(120, 0, 30, 42, True, False, "lowvol"),
+    "high52": Params(252, 0, 20, 21, True, False, "high52"),
+    "combo": Params(120, 10, 20, 21, True, False, "combo"),
+    "timing": Params(120, 0, 1, 21, True, False, "timing"),
+}
 
 
 # ───────────────────────── 資料面板 ─────────────────────────
@@ -88,15 +116,39 @@ class Panel:
         self.regime_on = np.nan_to_num(idx > ma, nan=0).astype(bool)
         self.start_idx = MIN_START
 
-    def score(self, lookback: int, skip: int, vol_adj: bool) -> np.ndarray:
-        key = (lookback, skip, vol_adj)
-        if key not in self._cache:
-            px = pd.DataFrame(self.px)
-            mom = px.shift(skip) / px.shift(lookback) - 1
-            if vol_adj:
-                vol = pd.DataFrame(self.ret).rolling(lookback).std().shift(skip)
-                mom = mom / vol.replace(0, np.nan)
-            self._cache[key] = mom.to_numpy()
+    @staticmethod
+    def score_key(p: "Params") -> tuple:
+        return (p.family, p.lookback, p.skip, p.vol_adj)
+
+    def score(self, p: "Params") -> np.ndarray:
+        """各策略族的分數矩陣(日期 × 股票);分數越高越想持有。只使用「當日以前」的資料。"""
+        key = self.score_key(p)
+        if key in self._cache:
+            return self._cache[key]
+        px, ret, L, S = pd.DataFrame(self.px), pd.DataFrame(self.ret), p.lookback, p.skip
+        elig = pd.DataFrame(self.eligible)
+
+        def momentum():
+            m = px.shift(S) / px.shift(L) - 1
+            return m / ret.rolling(L).std().shift(S).replace(0, np.nan) if p.vol_adj else m
+
+        def lowvol():                       # 波動越低分數越高;波動近 0(價格停滯)視為無效,避免挑到殭屍股
+            v = ret.rolling(L).std().shift(S)
+            return -(v.where(v > 1e-4))
+
+        if p.family == "mom":
+            sc = momentum()
+        elif p.family == "rev":             # 過去報酬越差分數越高(買輸家)
+            sc = -(px.shift(S) / px.shift(L) - 1)
+        elif p.family == "lowvol":
+            sc = lowvol()
+        elif p.family == "high52":          # 越接近 L 日高點分數越高
+            sc = px.shift(S) / px.rolling(L).max().shift(S)
+        elif p.family == "combo":           # 動能與低波動的橫斷面排名平均(只在可交易股票之間排名)
+            sc = (momentum().where(elig).rank(axis=1, pct=True) + lowvol().where(elig).rank(axis=1, pct=True)) / 2
+        else:
+            raise ValueError(f"未知的策略族: {p.family}")
+        self._cache[key] = sc.to_numpy()
         return self._cache[key]
 
 
@@ -146,8 +198,16 @@ def simulate(P: Panel, target_fn, rebalance_idx: list[int], costs: Costs) -> tup
 
 
 def strategy_target(P: Panel, p: Params):
-    score = P.score(p.lookback, p.skip, p.vol_adj)
     N = P.px.shape[1]
+    if p.family == "timing":            # 全部可交易股票等權重;市場趨勢轉弱時全數轉現金(主要用來降低回撤)
+        def timing(i: int) -> np.ndarray:
+            w = np.zeros(N)
+            ok = np.nonzero(P.eligible[i])[0]
+            if ok.size >= 5 and (not p.regime or P.regime_on[i]):
+                w[ok] = 1.0 / ok.size
+            return w
+        return timing
+    score = P.score(p)
 
     def fn(i: int) -> np.ndarray:
         w = np.zeros(N)
@@ -247,7 +307,7 @@ def walk_forward(P: Panel, grid: list[Params], costs: Costs | None = None, train
                  n_boot: int = 1000, seed: int = 0, preregistered: Params = PREREGISTERED) -> dict:
     costs = costs or Costs()
     series: dict[Params, pd.Series] = {}
-    key = lambda p: (p.lookback, p.skip, p.vol_adj)  # noqa: E731
+    key = Panel.score_key
     for k, grp in itertools.groupby(sorted(set(grid) | {preregistered}, key=key), key=key):
         for p in grp:
             series[p] = run_strategy(P, p, costs)[0]
@@ -293,8 +353,32 @@ def walk_forward(P: Panel, grid: list[Params], costs: Costs | None = None, train
     )
 
 
+def walk_forward_families(P: Panel, families: list[str] | None = None, costs: Costs | None = None, train_years: float = 4.0,
+                         test_years: float = 1.0, n_boot: int = 1000, seed: int = 0, small: bool = False) -> dict:
+    """對多個策略族各做一次 walk-forward,用同一把尺(同基準、同成本、同判定)比較。
+
+    比較的族數 K 越多,「碰巧有一個過關」的機率越高:報告提供 Bonferroni 校正後的 p 值(p × K)。
+    """
+    fams = families or list(FAMILY_GRIDS)
+    unknown = [f for f in fams if f not in FAMILY_GRIDS]
+    if unknown:
+        raise ValueError(f"未知的策略族: {unknown}")
+    out = {}
+    for f in fams:
+        grid = FAMILY_GRIDS[f]
+        if small and f == "mom":
+            grid = [g for g in grid if g.rebalance == 21 and g.top_n in (10, 20) and not g.vol_adj]
+        out[f] = walk_forward(P, grid, costs, train_years, test_years, n_boot, seed, PREREGISTERED_BY_FAMILY[f])
+    K = len(fams)
+    for f in fams:
+        wf = out[f]["walk_forward"]
+        wf["bonferroni_p"] = min(1.0, wf["bootstrap"]["p_value_excess_le_0"] * K)
+    return dict(families=out, n_families=K)
+
+
 # ───────────────────────── 合成資料(框架自我檢驗用) ─────────────────────────
-def make_synthetic_panel(n_stocks: int = 150, n_days: int = 2300, alpha: float = 0.0, seed: int = 0, rho: float = 0.995):
+def make_synthetic_panel(n_stocks: int = 150, n_days: int = 2300, alpha: float = 0.0, seed: int = 0, rho: float = 0.995,
+                         reversal: float = 0.0, lowvol_alpha: float = 0.0):
     """alpha = 個股持續性超額報酬(日)的橫斷面標準差。0 = 虛無假設(沒有任何動能)。
 
     每檔股票有緩慢變動的潛在漂移 a_i,t(AR(1),rho 接近 1),過去報酬因此能預測未來報酬。
@@ -310,7 +394,14 @@ def make_synthetic_panel(n_stocks: int = 150, n_days: int = 2300, alpha: float =
         a[0] = rng.normal(0, alpha, n_stocks)
         for t in range(1, n_days):
             a[t] = rho * a[t - 1] + rng.normal(0, s_eps, n_stocks)
-    r = beta * m[:, None] + a + sig * rng.normal(0, 1, (n_days, n_stocks))
+    idio = sig * rng.normal(0, 1, (n_days, n_stocks))           # 抽樣順序與舊版一致(既有測試的資料不變)
+    if reversal > 0:                                              # 短期反轉:過去 10 日的個股報酬會在之後被部分回吐
+        ri = np.zeros_like(idio)
+        for t in range(n_days):
+            ri[t] = idio[t] - (reversal * ri[max(0, t - 10):t].mean(axis=0) if t > 0 else 0.0)
+        idio = ri
+    drift = -lowvol_alpha * (sig - sig.mean())                    # 低波動溢酬:波動越低的股票,漂移越高
+    r = beta * m[:, None] + a + drift + idio
     r = np.clip(r, -0.2, 0.2)
     close = pd.DataFrame(100 * np.cumprod(1 + r, axis=0), index=idx, columns=[f"S{i:04d}" for i in range(n_stocks)])
     volume = pd.DataFrame(rng.lognormal(13, 0.3, (n_days, n_stocks)), index=idx, columns=close.columns)
@@ -318,6 +409,45 @@ def make_synthetic_panel(n_stocks: int = 150, n_days: int = 2300, alpha: float =
 
 
 # ───────────────────────── 報告 ─────────────────────────
+def render_families_report(res: dict, title: str = "策略族比較研究報告") -> str:
+    def pct(x):
+        return "—" if x is None else f"{x * 100:.1f}%"
+
+    def mult(x):
+        return "—" if x is None else f"{x:.2f}x"
+    fams = res["families"]
+    first = next(iter(fams.values()))
+    d, K = first["data"], res["n_families"]
+    bm = first["walk_forward"]["benchmark"]
+    L = [f"# {title}", "", f"資料:{d['stocks']} 檔(因果式修補單日異常報酬 {d['repaired_glitches']} 筆),{d['start']} ~ {d['end']}。",
+         f"樣本外期間:{first['oos_period'][0]} ~ {first['oos_period'][1]}({first['oos_days']} 個交易日)。",
+         "基準:本股票池起始等權重、之後不再調整的買進持有。成本:買 {:.3f}%、賣 {:.3f}%(含證交稅與滑價)。".format(first["costs"]["buy"] * 100, first["costs"]["sell"] * 100),
+         f"判定標準(未更動):樣本外年化 ≥ 基準 2 倍({pct(2 * bm['cagr'])}),且最大回撤 ≤ 基準({pct(bm['mdd'])})。", "",
+         "## 各策略族的樣本外結果(Walk-forward:每折只用訓練期選參數)", "",
+         "| 策略族 | 年化 | 最大回撤 | Sharpe | Calmar | 對基準倍數 | 對每月再平衡倍數 | 點估計達標 | 校正後 p 值 | 樣本內達標組數 | 事先固定參數倍數 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for f, r in fams.items():
+        w = r["walk_forward"]
+        ms = w["strategy"]
+        calmar = ms["cagr"] / ms["mdd"] if ms["mdd"] > 0 else None
+        L.append(f"| {FAMILY_NAMES.get(f, f)} | {pct(ms['cagr'])} | {pct(ms['mdd'])} | {'—' if ms['sharpe'] is None else f'{ms['sharpe']:.2f}'} | "
+                 f"{'—' if calmar is None else f'{calmar:.2f}'} | {mult(w['ratio'])} | {mult(r['walk_forward_vs_rebalanced_benchmark']['ratio'])} | "
+                 f"{'是' if w['pass_point'] else '否'} | {w['bonferroni_p']:.3f} | {r['in_sample']['n_pass_point']}/{r['in_sample']['n_params']} | "
+                 f"{mult(r['preregistered']['oos']['ratio'])} |")
+    bs = bm["sharpe"]
+    L += [f"| **基準:買進持有** | {pct(bm['cagr'])} | {pct(bm['mdd'])} | {'—' if bs is None else f'{bs:.2f}'} | "
+          f"{'—' if bm['mdd'] <= 0 else f'{bm['cagr'] / bm['mdd']:.2f}'} | 1.00x | | | | | |", "",
+          f"**多重比較提醒**:共比較 {K} 個策略族、{sum(r['in_sample']['n_params'] for r in fams.values())} 組參數。比較越多,碰巧有一個過關的機率越高;"
+          "「校正後 p 值」= 超額年化報酬 ≤ 0 的機率 × 族數(越小越可信)。「樣本內達標組數」是資料挖掘的警示,不是成績。", ""]
+    for f, r in fams.items():
+        L += [f"### {FAMILY_NAMES.get(f, f)}:各折所選參數", "", "| 測試期 | 所選參數 | 訓練期年化 | 測試期年化 |", "|---|---|---|---|"]
+        for fo in r["folds"]:
+            L.append(f"| {fo['test'][0]} ~ {fo['test'][1]} | `{fo['label']}` | {pct(fo['train_cagr'])} | {pct(fo['test_cagr'])} |")
+        L.append("")
+    L.append("> 已知偏誤:股票池只含目前仍上市櫃者(倖存者偏差);結果不代表未來。")
+    return "\n".join(L)
+
+
 def render_report(res: dict, title: str = "動能輪動研究報告") -> str:
     def pct(x):
         return "—" if x is None else f"{x * 100:.1f}%"
@@ -374,7 +504,8 @@ def main():
     from pathlib import Path
     ap = argparse.ArgumentParser(description="個股動能輪動研究(walk-forward)")
     ap.add_argument("--real", action="store_true", help="下載真實資料(需可連外)")
-    ap.add_argument("--synthetic", choices=["null", "realistic", "strong"], help="合成資料自我檢驗")
+    ap.add_argument("--synthetic", choices=["null", "realistic", "strong", "reversal", "lowvol"], help="合成資料自我檢驗")
+    ap.add_argument("--families", default="all", help="以逗號分隔的策略族:" + ",".join(FAMILY_GRIDS) + ";all=全部")
     ap.add_argument("--period", default="15y")
     ap.add_argument("--limit", type=int, default=0, help="僅取前 N 檔(除錯)")
     ap.add_argument("--small-grid", action="store_true", help="使用較小的參數網格(快速)")
@@ -387,16 +518,17 @@ def main():
         close, volume = fetch_adjusted_panel(uni, a.period)
         title = "動能輪動研究報告(真實資料)"
     elif a.synthetic:
-        alpha = {"null": 0.0, "realistic": 0.0004, "strong": 0.002}[a.synthetic]
-        close, volume = make_synthetic_panel(alpha=alpha, seed=1)
+        kw = {"null": {}, "realistic": dict(alpha=0.0004), "strong": dict(alpha=0.002),
+              "reversal": dict(reversal=0.6), "lowvol": dict(lowvol_alpha=0.08)}[a.synthetic]
+        close, volume = make_synthetic_panel(seed=1, **kw)
         title = f"動能輪動研究報告(合成資料:{a.synthetic},僅供框架自我檢驗)"
     else:
         ap.error("請指定 --real 或 --synthetic")
-    grid = [p for p in DEFAULT_GRID if p.rebalance == 21 and p.top_n in (10, 20) and not p.vol_adj] if a.small_grid else DEFAULT_GRID
-    res = walk_forward(Panel(close, volume), grid)
+    fams = list(FAMILY_GRIDS) if a.families == "all" else [f.strip() for f in a.families.split(",") if f.strip()]
+    res = walk_forward_families(Panel(close, volume), fams, small=a.small_grid)
     Path(a.out).mkdir(parents=True, exist_ok=True)
     (Path(a.out) / "momentum_lab.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
-    md = render_report(res, title)
+    md = render_families_report(res, title.replace("動能輪動研究報告", "策略族比較研究報告"))
     (Path(a.out) / "momentum_lab.md").write_text(md, encoding="utf-8")
     print(md)
 
