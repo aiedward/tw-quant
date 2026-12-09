@@ -1,3 +1,4 @@
+import dataclasses
 import warnings
 from functools import lru_cache
 
@@ -10,11 +11,11 @@ from backend.momentum_lab import (FAMILY_GRIDS, FAMILY_NAMES, PREREGISTERED_BY_F
                                   run_benchmark, run_strategy, strategy_target, make_synthetic_panel, walk_forward_families)
 
 warnings.filterwarnings("ignore")
-FAMS = list(PREREGISTERED_BY_FAMILY)
+FAMS = [f for f in PREREGISTERED_BY_FAMILY if f != "inst"]      # inst 需要法人資料,另見 test_inst_family.py
 
 
 def _noreg(p: Params) -> Params:
-    return Params(p.lookback, p.skip, p.top_n, p.rebalance, False, p.vol_adj, p.family)
+    return dataclasses.replace(p, regime=False)
 
 
 # ── 結構 ──

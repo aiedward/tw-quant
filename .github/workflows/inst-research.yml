@@ -1,0 +1,67 @@
+name: Institutional-flow research (real data)
+
+# 手動觸發:「法人連買」+ 其餘策略族,用同一段期間、同一把尺做 walk-forward 比較。
+# 首次執行要下載約 8 年的三大法人歷史資料(上市 T86 + 上櫃),很慢且可能被官方站台限流:
+#   * 本次時間預算用完或資料未補齊 → 進度存入 cache、流程以「失敗」結束並說明原因,請再按一次 Run workflow 接續;
+#   * 資料補齊(≥97% 交易日)後才會產生研究報告。不完整的資料不會產生結論。
+# 不會部署網站、不會修改 repo。
+on:
+  workflow_dispatch:
+    inputs:
+      years:
+        description: "共用的研究期間(年);需足夠做 3 年訓練 + 數個 1 年測試"
+        default: "8"
+      budget_min:
+        description: "本次最多花幾分鐘下載法人資料"
+        default: "90"
+      families:
+        description: "策略族(逗號分隔):mom,rev,lowvol,high52,combo,timing,inst;all=全部(含 inst)"
+        default: "all"
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Framework self-check (synthetic data)
+        run: python -m pytest -q tests/test_momentum_lab.py tests/test_inst_family.py tests/test_strategy_families.py
+      - name: Restore institutional-data cache
+        uses: actions/cache/restore@v5
+        with:
+          path: inst_cache
+          key: inst-v1-restore-${{ github.run_id }}-${{ github.run_attempt }}   # 故意不會命中,只靠 restore-keys 取最新一份
+          restore-keys: inst-v1-
+      - name: Run research
+        id: run
+        env:
+          YEARS: ${{ inputs.years }}      # 經由環境變數傳入,避免把輸入直接插進 shell 指令
+          BUDGET: ${{ inputs.budget_min }}
+          FAMILIES: ${{ inputs.families }}
+        run: |
+          [[ "$YEARS" =~ ^[0-9]{1,2}$ ]] || { echo "years 格式不正確: $YEARS"; exit 1; }
+          [[ "$BUDGET" =~ ^[0-9]{1,3}$ ]] || { echo "budget_min 格式不正確: $BUDGET"; exit 1; }
+          [[ "$FAMILIES" =~ ^(all|[a-z0-9]+(,[a-z0-9]+)*)$ ]] || { echo "families 格式不正確: $FAMILIES"; exit 1; }
+          python -m backend.momentum_lab --real --period max --inst-cache inst_cache --inst-years "$YEARS" \
+            --inst-budget-min "$BUDGET" --train-years 3 --families "$FAMILIES" --out research_out
+      - name: Save institutional-data cache (also when incomplete)
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: inst_cache
+          key: inst-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Publish summary
+        if: always()
+        run: |
+          if [ -f research_out/momentum_lab.md ]; then cat research_out/momentum_lab.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: inst-research-${{ github.run_attempt }}
+          path: research_out

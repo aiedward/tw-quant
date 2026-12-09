@@ -37,12 +37,15 @@ class Params:
     rebalance: int = 21     # 再平衡間隔(交易日)
     regime: bool = True     # 市場寬度濾網:等權重指數低於 200 日均線 → 全數轉現金
     vol_adj: bool = False   # 動能除以波動(風險調整動能)
-    family: str = "mom"     # mom 動能 / rev 短期反轉 / lowvol 低波動 / high52 52 週高點 / combo 動能+低波動 / timing 全市場擇時
+    family: str = "mom"     # mom 動能 / rev 短期反轉 / lowvol 低波動 / high52 52 週高點 / combo 動能+低波動 / timing 全市場擇時 / inst 法人連買
+    min_streak: int = 0     # 僅 inst 使用:三大法人合計「連續買超」至少幾天才納入;lookback = 計算買超強度的天數
 
     def label(self) -> str:
         if self.family == "timing":
             return f"timing-R{self.rebalance}"
         pre = "" if self.family == "mom" else f"{self.family}-"
+        if self.family == "inst":
+            return f"inst-L{self.lookback}-K{self.min_streak}-N{self.top_n}-R{self.rebalance}-{'regime' if self.regime else 'noreg'}"
         return f"{pre}L{self.lookback}-S{self.skip}-N{self.top_n}-R{self.rebalance}-{'regime' if self.regime else 'noreg'}{'-vol' if self.vol_adj else ''}"
 
 
@@ -64,8 +67,10 @@ FAMILY_GRIDS = {
     "high52": _grid("high52", (252,), (0, 10), (10, 20, 30), (21, 42)),
     "combo": _grid("combo", (60, 120, 250), (0, 10), (10, 20, 30), (21, 42)),
     "timing": [Params(120, 0, 1, r, True, False, "timing") for r in (5, 10, 21)],
+    "inst": [Params(l, 0, n, r, g, False, "inst", k) for l, k, n, r, g in itertools.product(
+        (5, 10, 20), (3, 5), (10, 20, 30), (5, 10, 21), (False, True))],
 }
-FAMILY_NAMES = {"mom": "個股動能", "rev": "短期反轉", "lowvol": "低波動", "high52": "52 週高點", "combo": "動能+低波動", "timing": "全市場擇時"}
+FAMILY_NAMES = {"mom": "個股動能", "rev": "短期反轉", "lowvol": "低波動", "high52": "52 週高點", "combo": "動能+低波動", "timing": "全市場擇時", "inst": "法人連買"}
 # 事先固定的參數(依文獻慣例,不用本專案資料調參);必須在各自的網格內
 PREREGISTERED_BY_FAMILY = {
     "mom": PREREGISTERED,
@@ -74,6 +79,7 @@ PREREGISTERED_BY_FAMILY = {
     "high52": Params(252, 0, 20, 21, True, False, "high52"),
     "combo": Params(120, 10, 20, 21, True, False, "combo"),
     "timing": Params(120, 0, 1, 21, True, False, "timing"),
+    "inst": Params(10, 0, 20, 10, True, False, "inst", 3),   # 連買 3 天 = 本專案選股器既有定義;其餘依慣例,不用資料調參
 }
 
 
@@ -82,7 +88,7 @@ class Panel:
     """日期 × 股票的調整後收盤價與可交易性遮罩。"""
 
     def __init__(self, close: pd.DataFrame, volume: pd.DataFrame | None = None,
-                 min_dollar_vol: float = 2e7, max_abs_ret: float = 0.35):
+                 min_dollar_vol: float = 2e7, max_abs_ret: float = 0.35, inst: pd.DataFrame | None = None):
         close = close.sort_index().astype(float)
         ret = close.pct_change(fill_method=None)
         glitch = ret.abs() > max_abs_ret                           # 台股單日漲跌幅上限 ±10%,超過 35% 視為資料錯誤(分割/權息未還原等)
@@ -96,8 +102,15 @@ class Panel:
         self.px = close.ffill().to_numpy()
         self.ret = pd.DataFrame(self.px, index=close.index).pct_change().to_numpy()
         listed = close.notna().to_numpy()
+        self.vol = None
+        self.inst_net = None
+        if inst is not None:     # 三大法人合計買賣超(股);NaN = 當日資料未知(缺漏),不是 0
+            if volume is None:
+                raise ValueError("法人連買需要成交量(用來把買超換算成占成交量的比例)")
+            self.inst_net = inst.reindex(index=close.index, columns=close.columns).to_numpy(dtype=float)
         if volume is not None:
             vol = volume.reindex(index=close.index, columns=close.columns)
+            self.vol = vol.to_numpy(dtype=float)
             dv = (close * vol).rolling(60, min_periods=40).mean().to_numpy()
             liquid = np.nan_to_num(dv, nan=0.0) >= min_dollar_vol
         else:
@@ -116,9 +129,32 @@ class Panel:
         self.regime_on = np.nan_to_num(idx > ma, nan=0).astype(bool)
         self.start_idx = MIN_START
 
+    def _inst_score(self, p: "Params", key: tuple) -> np.ndarray:
+        """法人連買:三大法人合計「連續買超」天數 ≥ min_streak 才有分數;分數 = 近 lookback 日買超股數 / 同期成交量(越大越強)。
+
+        第 i 日的分數只用到 ≤ i 日的資料(法人資料當晚公布,策略隔日收盤才成交)。
+        資料未知(NaN)的日子,連買天數歸零,且強度為 NaN(整段視窗內有未知就不給分數)。
+        """
+        if self.inst_net is None:
+            raise ValueError("未提供法人資料,無法計算 inst 策略族")
+        net = self.inst_net
+        streak = np.zeros_like(net)
+        run = np.zeros(net.shape[1])
+        for t in range(net.shape[0]):
+            run = np.where(net[t] > 0, run + 1, 0.0)    # NaN > 0 為 False → 連買中斷
+            streak[t] = run
+        L = p.lookback
+        num = pd.DataFrame(net).rolling(L, min_periods=L).sum().to_numpy()
+        den = pd.DataFrame(self.vol).rolling(L, min_periods=L).sum().to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = np.where(den > 0, num / den, np.nan)
+        sc = np.where(streak >= p.min_streak, ratio, np.nan)
+        self._cache[key] = sc
+        return sc
+
     @staticmethod
     def score_key(p: "Params") -> tuple:
-        return (p.family, p.lookback, p.skip, p.vol_adj)
+        return (p.family, p.lookback, p.skip, p.vol_adj, p.min_streak)
 
     def score(self, p: "Params") -> np.ndarray:
         """各策略族的分數矩陣(日期 × 股票);分數越高越想持有。只使用「當日以前」的資料。"""
@@ -136,6 +172,8 @@ class Panel:
             v = ret.rolling(L).std().shift(S)
             return -(v.where(v > 1e-4))
 
+        if p.family == "inst":
+            return self._inst_score(p, key)
         if p.family == "mom":
             sc = momentum()
         elif p.family == "rev":             # 過去報酬越差分數越高(買輸家)
@@ -353,16 +391,23 @@ def walk_forward(P: Panel, grid: list[Params], costs: Costs | None = None, train
     )
 
 
+def default_families(P: Panel) -> list[str]:
+    """沒有指定時要比較的策略族:inst(法人連買)只有在面板帶有法人資料時才納入,不會因缺資料而默默跳過或報錯。"""
+    return [f for f in FAMILY_GRIDS if f != "inst" or P.inst_net is not None]
+
+
 def walk_forward_families(P: Panel, families: list[str] | None = None, costs: Costs | None = None, train_years: float = 4.0,
                          test_years: float = 1.0, n_boot: int = 1000, seed: int = 0, small: bool = False) -> dict:
     """對多個策略族各做一次 walk-forward,用同一把尺(同基準、同成本、同判定)比較。
 
     比較的族數 K 越多,「碰巧有一個過關」的機率越高:報告提供 Bonferroni 校正後的 p 值(p × K)。
     """
-    fams = families or list(FAMILY_GRIDS)
+    fams = families or default_families(P)
     unknown = [f for f in fams if f not in FAMILY_GRIDS]
     if unknown:
         raise ValueError(f"未知的策略族: {unknown}")
+    if "inst" in fams and P.inst_net is None:
+        raise ValueError("要比較 inst(法人連買)必須提供法人資料")
     out = {}
     for f in fams:
         grid = FAMILY_GRIDS[f]
@@ -408,6 +453,24 @@ def make_synthetic_panel(n_stocks: int = 150, n_days: int = 2300, alpha: float =
     return close, volume
 
 
+def make_synthetic_inst(close: pd.DataFrame, volume: pd.DataFrame, predictive: float = 0.0, chasing: float = 0.0,
+                        seed: int = 0, horizon: int = 5) -> pd.DataFrame:
+    """合成「三大法人合計買賣超(股)」。noise 是和報酬無關的買賣超;
+
+    predictive > 0:法人「知道未來」,買超與之後 horizon 日的相對報酬正相關(有真實資訊優勢的世界);
+    chasing > 0:法人「追價」,買超與過去 horizon 日的相對報酬正相關,但對未來沒有預測力(最常見的現實疑慮:連買只是動能的影子)。
+    """
+    rng = np.random.default_rng(seed)
+
+    def z(x: pd.DataFrame) -> pd.DataFrame:
+        x = x.sub(x.mean(axis=1), axis=0)
+        return (x / x.std().replace(0, 1)).fillna(0.0)
+    fwd = close.shift(-horizon) / close - 1
+    past = close / close.shift(horizon) - 1
+    noise = pd.DataFrame(rng.normal(0, 1, close.shape), index=close.index, columns=close.columns)
+    return (0.05 * noise + predictive * z(fwd) + chasing * z(past)) * volume
+
+
 # ───────────────────────── 報告 ─────────────────────────
 def render_families_report(res: dict, title: str = "策略族比較研究報告") -> str:
     def pct(x):
@@ -420,8 +483,11 @@ def render_families_report(res: dict, title: str = "策略族比較研究報告"
     d, K = first["data"], res["n_families"]
     bm = first["walk_forward"]["benchmark"]
     L = [f"# {title}", "", f"資料:{d['stocks']} 檔(因果式修補單日異常報酬 {d['repaired_glitches']} 筆),{d['start']} ~ {d['end']}。",
-         f"樣本外期間:{first['oos_period'][0]} ~ {first['oos_period'][1]}({first['oos_days']} 個交易日)。",
-         "基準:本股票池起始等權重、之後不再調整的買進持有。成本:買 {:.3f}%、賣 {:.3f}%(含證交稅與滑價)。".format(first["costs"]["buy"] * 100, first["costs"]["sell"] * 100),
+         f"樣本外期間:{first['oos_period'][0]} ~ {first['oos_period'][1]}({first['oos_days']} 個交易日)。"]
+    if res.get("inst_info"):
+        ii = res["inst_info"]
+        L.append(f"法人資料:{ii['complete']}/{ii['wanted']} 個交易日完整({ii['coverage']:.1%});缺漏日的法人資料視為「未知」,連買會中斷、不會當成 0。")
+    L += ["基準:本股票池起始等權重、之後不再調整的買進持有。成本:買 {:.3f}%、賣 {:.3f}%(含證交稅與滑價)。".format(first["costs"]["buy"] * 100, first["costs"]["sell"] * 100),
          f"判定標準(未更動):樣本外年化 ≥ 基準 2 倍({pct(2 * bm['cagr'])}),且最大回撤 ≤ 基準({pct(bm['mdd'])})。", "",
          "## 各策略族的樣本外結果(Walk-forward:每折只用訓練期選參數)", "",
          "| 策略族 | 年化 | 最大回撤 | Sharpe | Calmar | 對基準倍數 | 對每月再平衡倍數 | 點估計達標 | 校正後 p 值 | 樣本內達標組數 | 事先固定參數倍數 |",
@@ -504,32 +570,51 @@ def main():
     from pathlib import Path
     ap = argparse.ArgumentParser(description="個股動能輪動研究(walk-forward)")
     ap.add_argument("--real", action="store_true", help="下載真實資料(需可連外)")
-    ap.add_argument("--synthetic", choices=["null", "realistic", "strong", "reversal", "lowvol"], help="合成資料自我檢驗")
+    ap.add_argument("--synthetic", choices=["null", "realistic", "strong", "reversal", "lowvol", "inst", "inst_chase"], help="合成資料自我檢驗")
     ap.add_argument("--families", default="all", help="以逗號分隔的策略族:" + ",".join(FAMILY_GRIDS) + ";all=全部")
     ap.add_argument("--period", default="15y")
     ap.add_argument("--limit", type=int, default=0, help="僅取前 N 檔(除錯)")
     ap.add_argument("--small-grid", action="store_true", help="使用較小的參數網格(快速)")
     ap.add_argument("--out", default="research_out")
+    ap.add_argument("--inst-cache", default="", help="法人歷史資料快取資料夾;提供即納入 inst(法人連買)策略族(僅 --real)")
+    ap.add_argument("--inst-years", type=float, default=8.0, help="納入法人研究時,所有策略族共用的最近 N 年(需足夠做 walk-forward)")
+    ap.add_argument("--inst-budget-min", type=float, default=90, help="本次最多花幾分鐘下載法人資料(用完存檔,下次續抓)")
+    ap.add_argument("--train-years", type=float, default=4.0, help="walk-forward 訓練年數(法人研究建議 3,樣本外才有足夠折數)")
     a = ap.parse_args()
+    inst, inst_info = None, None
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
     if a.real:
         from . import sources
         uni = sources.fetch_universe()
         uni = uni.head(a.limit) if a.limit else uni
         close, volume = fetch_adjusted_panel(uni, a.period)
         title = "動能輪動研究報告(真實資料)"
+        if a.inst_cache:
+            from . import inst_history
+            try:
+                close, volume, inst, inst_info = inst_history.prepare(
+                    close, volume, dict(zip(uni["code"], uni["market"])), a.inst_cache, years=a.inst_years, budget_seconds=a.inst_budget_min * 60)
+            except inst_history.InstIncomplete as e:
+                (out / "momentum_lab.md").write_text(f"# 法人資料尚未補齊\n\n{e}\n", encoding="utf-8")
+                print(e)
+                raise SystemExit(3)
     elif a.synthetic:
-        kw = {"null": {}, "realistic": dict(alpha=0.0004), "strong": dict(alpha=0.002),
-              "reversal": dict(reversal=0.6), "lowvol": dict(lowvol_alpha=0.08)}[a.synthetic]
+        kw = {"null": {}, "realistic": dict(alpha=0.0004), "strong": dict(alpha=0.002), "reversal": dict(reversal=0.6),
+              "lowvol": dict(lowvol_alpha=0.08), "inst": {}, "inst_chase": {}}[a.synthetic]
         close, volume = make_synthetic_panel(seed=1, **kw)
+        if a.synthetic.startswith("inst"):
+            inst = make_synthetic_inst(close, volume, seed=2, **(dict(predictive=0.02) if a.synthetic == "inst" else dict(chasing=0.05)))
         title = f"動能輪動研究報告(合成資料:{a.synthetic},僅供框架自我檢驗)"
     else:
         ap.error("請指定 --real 或 --synthetic")
-    fams = list(FAMILY_GRIDS) if a.families == "all" else [f.strip() for f in a.families.split(",") if f.strip()]
-    res = walk_forward_families(Panel(close, volume), fams, small=a.small_grid)
-    Path(a.out).mkdir(parents=True, exist_ok=True)
-    (Path(a.out) / "momentum_lab.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    fams = None if a.families == "all" else [f.strip() for f in a.families.split(",") if f.strip()]
+    res = walk_forward_families(Panel(close, volume, inst=inst), fams, small=a.small_grid, train_years=a.train_years)
+    if inst_info:
+        res["inst_info"] = inst_info
+    (out / "momentum_lab.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     md = render_families_report(res, title.replace("動能輪動研究報告", "策略族比較研究報告"))
-    (Path(a.out) / "momentum_lab.md").write_text(md, encoding="utf-8")
+    (out / "momentum_lab.md").write_text(md, encoding="utf-8")
     print(md)
 
 
