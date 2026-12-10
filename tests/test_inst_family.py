@@ -9,7 +9,7 @@ import pytest
 
 from backend import inst_history as ih
 from backend.backtest import Costs
-from backend.momentum_lab import (FAMILY_GRIDS, PREREGISTERED_BY_FAMILY, Panel, Params, default_families, make_synthetic_inst, make_synthetic_panel, metrics,
+from backend.momentum_lab import (FAMILY_GRIDS, PREREGISTERED_BY_FAMILY, Panel, Params, default_families, inst_sanity, make_synthetic_inst, make_synthetic_panel, metrics,
                                   render_families_report, run_benchmark, run_strategy, strategy_target, walk_forward_families)
 
 warnings.filterwarnings("ignore")
@@ -292,3 +292,24 @@ def test_report_shows_inst_coverage():
     res["inst_info"] = dict(complete=1990, wanted=2000, coverage=0.995)
     md = render_families_report(res)
     assert "法人資料:1990/2000 個交易日完整(99.5%)" in md
+
+
+# ── 真實資料健全性診斷:要能分辨「雜訊 / 追價 / 有預測力」,否則真實資料上的數字沒有意義 ──
+def test_inst_sanity_separates_noise_chasing_and_predictive():
+    got = {}
+    for name, kw in (("null", {}), ("chase", dict(chasing=0.05)), ("pred", dict(predictive=0.02))):
+        c, v, inst = _panel(seed=0, **kw)
+        got[name] = inst_sanity(Panel(c, v, inst=inst))
+    assert abs(got["null"]["same_day"]) < 0.03 and abs(got["null"]["next_day"]) < 0.03     # 實測 +0.003 / +0.003
+    assert got["chase"]["same_day"] > 0.15 and abs(got["chase"]["next_day"]) < 0.03          # 實測 +0.298 / +0.002
+    assert got["pred"]["next_day"] > 0.08 and abs(got["pred"]["same_day"]) < 0.03           # 實測 +0.003 / +0.158
+    assert got["null"]["days"] > 500
+
+
+def test_report_shows_sanity_line():
+    c, v, inst = _panel(n_days=2000, n_stocks=100, predictive=0.02)
+    P = Panel(c, v, inst=inst)
+    res = walk_forward_families(P, ["inst"], n_boot=50, small=True, train_years=2.0)
+    res["inst_info"] = dict(complete=2000, wanted=2000, coverage=1.0, sanity=inst_sanity(P))
+    md = render_families_report(res)
+    assert "法人資料健全性" in md and "同日" in md and "次日" in md

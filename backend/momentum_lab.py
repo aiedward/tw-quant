@@ -453,6 +453,21 @@ def make_synthetic_panel(n_stocks: int = 150, n_days: int = 2300, alpha: float =
     return close, volume
 
 
+def inst_sanity(P: Panel) -> dict:
+    """真實資料的健全性檢查:法人買超占成交量比例,與「同日」「次日」報酬的橫斷面 Spearman 相關(逐日平均)。
+
+    法人買超的日子股價通常上漲,真實資料的同日相關應明顯 > 0;若接近 0,代表欄位、單位或日期對齊可能有誤,
+    此時策略結果不可信。次日相關是預測力,通常遠小於同日。
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.where(P.vol > 0, P.inst_net / P.vol, np.nan)
+    X = pd.DataFrame(np.where(P.eligible, ratio, np.nan)).rank(axis=1)
+    Y = pd.DataFrame(np.where(P.eligible, P.ret, np.nan)).rank(axis=1)
+    same = X.corrwith(Y, axis=1).iloc[MIN_START:]
+    nxt = X.iloc[:-1].reset_index(drop=True).corrwith(Y.iloc[1:].reset_index(drop=True), axis=1).iloc[MIN_START:]
+    return dict(same_day=float(same.mean()), next_day=float(nxt.mean()), days=int(same.notna().sum()))
+
+
 def make_synthetic_inst(close: pd.DataFrame, volume: pd.DataFrame, predictive: float = 0.0, chasing: float = 0.0,
                         seed: int = 0, horizon: int = 5) -> pd.DataFrame:
     """合成「三大法人合計買賣超(股)」。noise 是和報酬無關的買賣超;
@@ -487,6 +502,10 @@ def render_families_report(res: dict, title: str = "策略族比較研究報告"
     if res.get("inst_info"):
         ii = res["inst_info"]
         L.append(f"法人資料:{ii['complete']}/{ii['wanted']} 個交易日完整({ii['coverage']:.1%});缺漏日的法人資料視為「未知」,連買會中斷、不會當成 0。")
+        if ii.get("sanity"):
+            sn = ii["sanity"]
+            L.append(f"法人資料健全性:買超強度與「同日」報酬的橫斷面相關 {sn['same_day']:+.3f}、與「次日」報酬 {sn['next_day']:+.3f}({sn['days']} 日平均)。"
+                     "同日相關應明顯 > 0;接近 0 代表欄位/單位/日期可能有誤,法人策略結果不可信。")
     L += ["基準:本股票池起始等權重、之後不再調整的買進持有。成本:買 {:.3f}%、賣 {:.3f}%(含證交稅與滑價)。".format(first["costs"]["buy"] * 100, first["costs"]["sell"] * 100),
          f"判定標準(未更動):樣本外年化 ≥ 基準 2 倍({pct(2 * bm['cagr'])}),且最大回撤 ≤ 基準({pct(bm['mdd'])})。", "",
          "## 各策略族的樣本外結果(Walk-forward:每折只用訓練期選參數)", "",
@@ -609,9 +628,10 @@ def main():
     else:
         ap.error("請指定 --real 或 --synthetic")
     fams = None if a.families == "all" else [f.strip() for f in a.families.split(",") if f.strip()]
-    res = walk_forward_families(Panel(close, volume, inst=inst), fams, small=a.small_grid, train_years=a.train_years)
+    P = Panel(close, volume, inst=inst)
+    res = walk_forward_families(P, fams, small=a.small_grid, train_years=a.train_years)
     if inst_info:
-        res["inst_info"] = inst_info
+        res["inst_info"] = dict(inst_info, sanity=inst_sanity(P))
     (out / "momentum_lab.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     md = render_families_report(res, title.replace("動能輪動研究報告", "策略族比較研究報告"))
     (out / "momentum_lab.md").write_text(md, encoding="utf-8")
